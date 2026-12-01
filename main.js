@@ -26,7 +26,9 @@ const EDGE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 const HLTV_SCRIPT = path.join(APP_DIR, 'scripts', 'hltv-demo.py');
 const FACEIT_SCRIPT = path.join(APP_DIR, 'scripts', 'faceit-demo.py');
 const FACEIT_DEMOS = path.join(DEMOS, 'faceit');
-const PYTHON_BIN = process.env.CS2_NEXUS_PYTHON || 'python';
+const BUNDLED_PYTHON = path.join(APP_DIR, 'vendor', 'python', 'python.exe');
+const PYTHON_BIN = process.env.CS2_NEXUS_PYTHON
+  || (fs.existsSync(BUNDLED_PYTHON) ? BUNDLED_PYTHON : 'python');
 const API = 'https://esports-data.5eplaycdn.com';
 const APP_API = 'https://app.5eplay.com';
 const REQ_HEADERS = {
@@ -62,6 +64,7 @@ let demoEventsBound = false;
 let activeDownload = null;
 let activeFaceitDownload = null;
 let faceitTokenEnc = '';
+let faceitDataKeyEnc = '';
 let faceitWatch = null;
 
 /* ------------------------------------------------------------------ utils */
@@ -162,8 +165,11 @@ function loadState() {
   state.hltvOfficial = readJson(path.join(SEED, 'hltv-official-ranking.json'), []);
   const stored = readJson(STORE_FILE, {}) || {};
   if (typeof stored.faceitTokenEnc === 'string') faceitTokenEnc = stored.faceitTokenEnc;
+  if (typeof stored.faceitDataKeyEnc === 'string') faceitDataKeyEnc = stored.faceitDataKeyEnc;
   delete stored.faceitTokenEnc;
   delete stored.faceitToken;
+  delete stored.faceitDataKeyEnc;
+  delete stored.faceitDataKey;
   state.settings = { ...state.settings, ...stored };
   state.lastSync = fs.existsSync(path.join(CACHE, 'matches.json')) ? fs.statSync(path.join(CACHE, 'matches.json')).mtimeMs : fs.statSync(path.join(SEED, 'matches.json')).mtimeMs;
 }
@@ -231,6 +237,7 @@ function snapshot() {
     lastSync: state.lastSync,
     generatedAt: new Date().toISOString(),
     faceitTokenConfigured: !!faceitTokenEnc,
+    faceitDataKeyConfigured: !!faceitDataKeyEnc,
     faceitDownloads: app.getPath('downloads'),
     storage: { root: ROOT, data: DATA, demos: DEMOS, cache: CACHE },
   };
@@ -977,7 +984,9 @@ function runFaceitPy(args, onEvent, timeoutMs = 180000, extraEnv = {}) {
 async function getFaceitProfile(nickname) {
   const nick = String(nickname || '').trim();
   if (!nick) throw new Error('请输入 FACEIT 昵称');
-  const res = await runFaceitPy(['profile', '--nickname', nick], null, 120000);
+  const dataKey = readFaceitDataKey();
+  const env = dataKey ? { FACEIT_DATA_KEY: dataKey } : {};
+  const res = await runFaceitPy(['profile', '--nickname', nick], null, 120000, env);
   if (!res?.profile?.id) throw new Error('FACEIT 玩家数据为空');
   return res;
 }
@@ -1477,6 +1486,7 @@ function startAutoSync() {
 function persistSettings() {
   const payload = { ...state.settings };
   if (faceitTokenEnc) payload.faceitTokenEnc = faceitTokenEnc;
+  if (faceitDataKeyEnc) payload.faceitDataKeyEnc = faceitDataKeyEnc;
   writeJson(STORE_FILE, payload);
 }
 
@@ -1484,6 +1494,8 @@ function saveSettings(patch) {
   const next = { ...(patch || {}) };
   delete next.faceitToken;
   delete next.faceitTokenEnc;
+  delete next.faceitDataKey;
+  delete next.faceitDataKeyEnc;
   state.settings = { ...state.settings, ...next };
   persistSettings();
   return state.settings;
@@ -1520,6 +1532,39 @@ function clearFaceitToken() {
   faceitTokenEnc = '';
   persistSettings();
   return faceitTokenStatus();
+}
+
+function faceitDataKeyStatus() {
+  return {
+    configured: !!faceitDataKeyEnc,
+    encryptionAvailable: safeStorage.isEncryptionAvailable(),
+  };
+}
+
+function readFaceitDataKey() {
+  if (!faceitDataKeyEnc) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(faceitDataKeyEnc, 'base64')).trim();
+  } catch (e) {
+    console.warn('FACEIT data key decrypt failed', e.message);
+    return '';
+  }
+}
+
+function setFaceitDataKey(key) {
+  const value = String(key || '').trim();
+  if (!value) throw new Error('请粘贴 FACEIT Data API Key');
+  if (value.length < 16 || /\s/.test(value)) throw new Error('Data API Key 格式不正确，请粘贴完整的一行 Server-side API Key');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('当前系统不支持安全存储，无法保存 Data API Key');
+  faceitDataKeyEnc = safeStorage.encryptString(value).toString('base64');
+  persistSettings();
+  return faceitDataKeyStatus();
+}
+
+function clearFaceitDataKey() {
+  faceitDataKeyEnc = '';
+  persistSettings();
+  return faceitDataKeyStatus();
 }
 
 /* ------------------------------------------------------------------ app */
@@ -1565,6 +1610,9 @@ function registerIpc() {
   ipcMain.handle('faceit:token:status', async () => faceitTokenStatus());
   ipcMain.handle('faceit:token:set', async (_e, token) => setFaceitToken(token));
   ipcMain.handle('faceit:token:clear', async () => clearFaceitToken());
+  ipcMain.handle('faceit:data-key:status', async () => faceitDataKeyStatus());
+  ipcMain.handle('faceit:data-key:set', async (_e, key) => setFaceitDataKey(key));
+  ipcMain.handle('faceit:data-key:clear', async () => clearFaceitDataKey());
   ipcMain.handle('faceit:watch', async (_e, matchId, meta) => startFaceitWatch(matchId, meta));
   ipcMain.handle('faceit:watch:stop', async () => stopFaceitWatch('cancelled'));
   ipcMain.handle('match:get', async (_e, id, force) => getMatchDetail(id, !!force));

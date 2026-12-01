@@ -113,7 +113,7 @@
     playerLoading: false, playerError: '', playerLoaded: false, playerRequestId: 0, playerTimer: 0,
     ladderQuery: '', ladderProfile: null, ladderStats: null, ladderMatches: [], ladderLoading: false,
     ladderError: '', ladderLoaded: false, ladderRequestId: 0, ladderJobs: {}, ladderWatch: null,
-    faceitTokenConfigured: false, faceitDownloads: '',
+    faceitTokenConfigured: false, faceitDataKeyConfigured: false, faceitDownloads: '',
     demoJobs: {},
     major: null, majorPicks: {}, majorStage: 'stage1', majorSlot: null, majorLoading: false, majorError: '',
     modal: null,
@@ -186,6 +186,7 @@
     S.favorite = snap.favorite;
     S.settings = snap.settings || {};
     S.faceitTokenConfigured = !!snap.faceitTokenConfigured;
+    S.faceitDataKeyConfigured = !!snap.faceitDataKeyConfigured;
     S.faceitDownloads = snap.faceitDownloads || '';
     if (snap.demos) S.demos = snap.demos;
     if (snap.cs2Path) S.cs2Path = snap.cs2Path;
@@ -413,6 +414,8 @@
     }));
     v.querySelectorAll('[data-faceit-token-save]').forEach(b => b.addEventListener('click', saveFaceitToken));
     v.querySelectorAll('[data-faceit-token-clear]').forEach(b => b.addEventListener('click', clearFaceitToken));
+    v.querySelectorAll('[data-faceit-data-key-save]').forEach(b => b.addEventListener('click', saveFaceitDataKey));
+    v.querySelectorAll('[data-faceit-data-key-clear]').forEach(b => b.addEventListener('click', clearFaceitDataKey));
     v.querySelectorAll('[data-ladder-token]').forEach(b => b.addEventListener('click', () => navigate('settings')));
     const ladderList = $('#ladderMatches');
     if (ladderList) ladderList.addEventListener('click', (e) => {
@@ -544,6 +547,27 @@
       render();
       toast('FACEIT Token 已清除', '自动下载已关闭，Watch Demo 自动导入仍可用', 'ok');
     } catch (e) { toast('Token 清除失败', e.message, 'err'); }
+  }
+
+  async function saveFaceitDataKey() {
+    const input = $('#faceitDataKeyInput');
+    const key = input ? input.value.trim() : '';
+    if (!key) { toast('没有输入 Data API Key', '请粘贴 FACEIT Server-side API Key', 'err'); return; }
+    try {
+      const st = await window.nexus.setFaceitDataKey(key);
+      S.faceitDataKeyConfigured = !!st.configured;
+      render();
+      toast('FACEIT Data API Key 已保存', '天梯战绩将改用官方 Data API 读取', 'ok');
+    } catch (e) { toast('Data API Key 保存失败', e.message, 'err'); }
+  }
+
+  async function clearFaceitDataKey() {
+    try {
+      const st = await window.nexus.clearFaceitDataKey();
+      S.faceitDataKeyConfigured = !!st.configured;
+      render();
+      toast('Data API Key 已清除', '天梯战绩将退回匿名接口；FACEIT 已限制该接口', 'err');
+    } catch (e) { toast('Data API Key 清除失败', e.message, 'err'); }
   }
 
   async function refreshData() {
@@ -1260,6 +1284,12 @@
         <div class="set-row"><div class="si"><b>CS2 安装目录</b><span>用于复制 .dem 并启动 +playdemo</span></div><div class="sv">${esc(S.cs2Path || '未检测')}</div><button class="btn small" data-detect-cs2>${icon('gamepad')} 检测</button></div>
         <div class="set-row"><div class="si"><b>数据存储根目录</b><span>所有缓存、Demo、日志均保存在 F 盘</span></div><div class="sv">${esc(path.root || 'F:\\工作区\\cs2-nexus')}</div><button class="icon-btn" data-open-folder="data">${icon('external')}</button></div>
       </div></div>
+      <div class="panel"><div class="panel-head"><h3>FACEIT Data API</h3><span class="tag">DATA KEY</span></div><div class="panel-body">
+        <div class="set-row"><div class="si"><b>天梯战绩密钥</b><span>官方 Server-side API Key，仅用于读取玩家资料与最近比赛；与下载 Token 不同</span></div><span class="pill ${S.faceitDataKeyConfigured ? 'lime' : 'amber'}">${S.faceitDataKeyConfigured ? 'CONFIGURED' : 'NOT SET'}</span></div>
+        <div class="faceit-token-row"><input id="faceitDataKeyInput" type="password" placeholder="粘贴 FACEIT Data API Server-side Key" autocomplete="off" spellcheck="false" /><button class="btn small primary" data-faceit-data-key-save>${icon('lock')} 保存</button>${S.faceitDataKeyConfigured ? '<button class="btn small ghost" data-faceit-data-key-clear>清除</button>' : ''}</div>
+        <div class="faceit-token-hint">在 <button class="linkish" data-open-url="https://developers.faceit.com/">developers.faceit.com</button> 创建 App 后生成 Server-side API Key，免费且即时。仅保存在本机，使用 Windows DPAPI 加密。</div>
+        <div class="faceit-token-hint">${S.faceitDataKeyConfigured ? '已启用官方 Data API，天梯战绩读取不再依赖已受限的匿名接口。' : '未配置时匿名历史接口可能返回 HTTP 403；配置后即可正常读取最近 20 场。'}</div>
+      </div></div>
       <div class="panel"><div class="panel-head"><h3>FACEIT Downloads API</h3><span class="tag">TOKEN</span></div><div class="panel-body">
         <div class="set-row"><div class="si"><b>自动下载令牌</b><span>仅保存在本机，使用 Windows DPAPI 加密；不会写入日志或上传</span></div><span class="pill ${S.faceitTokenConfigured ? 'lime' : 'amber'}">${S.faceitTokenConfigured ? 'CONFIGURED' : 'NOT SET'}</span></div>
         <div class="faceit-token-row"><input id="faceitTokenInput" type="password" placeholder="粘贴 FACEIT Downloads API Access Token" autocomplete="off" spellcheck="false" /><button class="btn small primary" data-faceit-token-save>${icon('lock')} 保存</button>${S.faceitTokenConfigured ? '<button class="btn small ghost" data-faceit-token-clear>清除</button>' : ''}</div>
@@ -1277,7 +1307,7 @@
         <div class="set-row"><div class="si"><b>Demo 仓库</b><span>${esc(path.demos || '')}</span></div><button class="btn small ghost" data-open-folder="demos">${icon('folder')} 打开</button></div>
         <div class="set-row"><div class="si"><b>缓存目录</b><span>${esc(path.cache || '')}</span></div><span class="pill">F DRIVE ONLY</span></div>
       </div></div>
-      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.3.0</span></div><div class="panel-body">
+      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.3.1</span></div><div class="panel-body">
         <div class="source-box" style="border:0;padding:0;background:transparent"><div class="label">CS2 NEXUS / TACTICAL TERMINAL</div><p>面向 CS2 赛事观察者的本地桌面终端。整合 V社与 HLTV 双排名、5E 赛程与战队档案、选手数据库、FACEIT 职业哥天梯索引、赛前胜率推演、HLTV Demo 下载与 CS2 回放链路。所有数据、缓存与 Demo 均保存在 F 盘，不写入 C 盘。</p></div>
         <div class="tag-line" style="margin-top:12px"><span class="pill">Electron 38</span><span class="pill">NODE 24</span><span class="pill">5E DATA</span><span class="pill">FACEIT LADDER</span><span class="pill">HLTV BRIDGE</span></div>
         <div style="margin-top:14px;display:flex;gap:7px"><button class="btn small" data-open-folder="data">${icon('database')} 数据目录</button><button class="btn small ghost" data-open-url="https://www.hltv.org/ranking/teams">${icon('external')} HLTV 排名</button></div>
@@ -1429,7 +1459,7 @@
       S.ladderLoaded = true;
     } catch (e) {
       if (rid !== S.ladderRequestId) return;
-      S.ladderError = e.message || 'FACEIT 数据节点无响应';
+      S.ladderError = String(e.message || '').replace(/^Error invoking remote method '[^']+': Error:\s*/, '') || 'FACEIT 数据节点无响应';
     } finally {
       if (rid === S.ladderRequestId) {
         S.ladderLoading = false;
@@ -1468,7 +1498,7 @@
         <div class="pd-hero-main">
           <div class="eyebrow">FACEIT PRO LADDER / REPLAY NODE</div>
           <h1 class="pd-title">职业哥天梯 Demo</h1>
-          <p class="pd-desc">搜索职业选手的 FACEIT 昵称，读取最近 20 场 CS2 5v5 排位与 K/D、ADR、ELO。配置 Downloads API Token 后可一键自动下载；没有 Token 时点「FACEIT 观看」，应用会监听浏览器下载并自动解压导入。</p>
+          <p class="pd-desc">搜索职业选手的 FACEIT 昵称，读取最近 20 场 CS2 5v5 排位与 K/D、ADR、ELO。首次使用需在终端设置保存 Data API Key（免费，读取战绩）；配置 Downloads API Token 后可一键自动下载，没有 Token 时点「FACEIT 观看」，应用会监听浏览器下载并自动解压导入。</p>
           <div class="pd-search ladder-searchbox">
             ${icon('search')}
             <input id="ladderSearch" value="${esc(S.ladderQuery)}" placeholder="输入 FACEIT 昵称，例如 ZywOo / donk / m0NESY" autocomplete="off" spellcheck="false" />
@@ -1514,7 +1544,8 @@
       return `<div class="ladder-list">${Array.from({ length: 6 }).map(() => `<div class="ladder-row ladder-skeleton"><span class="skeleton" style="width:44px;height:22px"></span><div style="flex:1"><div class="skeleton" style="height:11px;width:38%;margin-bottom:7px"></div><div class="skeleton" style="height:8px;width:26%"></div></div><span class="skeleton" style="width:75px;height:24px"></span></div>`).join('')}</div>`;
     }
     if (S.ladderError) {
-      return `<div class="pd-empty">${icon('alert')}<b>FACEIT 数据节点无响应</b><span>${esc(S.ladderError)}</span><button class="btn small" data-ladder-refresh>${icon('refresh')} 重新检索</button></div>`;
+      const needsKey = /data api|api key|匿名|401|403/i.test(String(S.ladderError));
+      return `<div class="pd-empty">${icon('alert')}<b>FACEIT 数据节点无响应</b><span>${esc(S.ladderError)}</span><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">${needsKey ? `<button class="btn small primary" data-view="settings">${icon('lock')} 配置 Data API Key</button>` : ''}<button class="btn small" data-ladder-refresh>${icon('refresh')} 重新检索</button></div></div>`;
     }
     if (!S.ladderProfile) {
       return `<div class="pd-empty ladder-empty">${icon('ladder')}<b>检索职业哥的天梯对局</b><span>输入 FACEIT 昵称后回车，或点上方热门选手；这里会列出最近 20 场排位与可下载 Demo。</span><div class="ladder-empty-tags"><span class="pill">.dem.zst → .dem</span><span class="pill">自动解压</span><span class="pill">本地 Demo 中枢</span></div></div>`;
@@ -1551,6 +1582,7 @@
       box.innerHTML = ladderMatchesHtml();
       box.querySelectorAll('[data-demo-play]').forEach(b => b.addEventListener('click', () => playDemo(b.dataset.demoPlay)));
       box.querySelectorAll('[data-demo-reveal]').forEach(b => b.addEventListener('click', () => window.nexus.revealDemo(b.dataset.demoReveal)));
+      box.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.view)));
     }
     const status = $('#ladderStatus');
     if (status) status.textContent = S.ladderLoading ? '正在接入 FACEIT 职业哥节点…' : S.ladderError ? '数据节点异常' : S.ladderProfile ? `最近 ${S.ladderMatches.length} 场天梯对局` : '等待检索';

@@ -13,7 +13,7 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
 
-- `CS2-NEXUS-Setup-1.3.0.exe`：约 96 MB，双击运行。
+- `CS2-NEXUS-Setup-1.3.1.exe`：约 105 MB，双击运行（内置 Python 3.13，无需另装）。
 - 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
 - 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
 - 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”；可以点“更多信息 → 仍要运行”。
@@ -87,7 +87,7 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 ### 07 · Demo 中枢
 
 - 从 HLTV 比赛页解析 Demo 下载入口，再解析 R2 直链。
-- 使用本地 Python + `curl_cffi` 指纹链路，**不需要在应用里过人机验证**。
+- 使用内置 Python + `curl_cffi` 指纹链路，**不需要在应用里过人机验证**。
 - 4 路并行分段下载，支持进度条、失败重试和断点临时文件清理。
 - 下载完成后调用 WinRAR / UnRAR 解压 `.dem`，写入本地 Demo 索引。
 - 一键复制 `.dem` 到 CS2 目录并启动 `+playdemo`。
@@ -97,6 +97,7 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 ### 08 · 职业哥天梯 Demo
 
 - 左侧“天梯 Demo”输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。
+- 首次使用需在“终端设置 → FACEIT Data API”保存免费 Server-side API Key；FACEIT 已限制匿名历史接口，未配置时页面会直接给出去申请的入口。程序已内置 Python 3.13，不需要系统另装。
 - 页面显示 FACEIT 等级 / ELO、近 20 场胜率、平均 K/D、平均 ADR，以及每场的 K/D/A、ADR、HS%、ELO 变化和 F1/F2 原始比分。
 - 点 **FACEIT 观看** 打开官方对局房间，同时开始监听系统下载目录；浏览器里点 Watch Demo 下载 `.dem.zst` 后，程序检测到稳定文件会自动解压为 `.dem` 并写入 Demo 中枢。
 - 也可以随时点 **导入 .zst** 手动选择文件；两种方式都落到 `data/demos/faceit`，可直接观看或复制到 CS2。
@@ -105,6 +106,8 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 - FACEIT 已把 Demo 直链收紧为私有 Downloads API，本程序**不内置凭证、不伪造签名、不使用浏览器登录态绕过授权**；能否自动下载取决于是否持有有效 Token。
 
 ![职业哥天梯 Demo](docs/screenshots/ladder.png)
+
+![FACEIT Data API Key 配置](docs/screenshots/faceit-data-key.png)
 
 ![FACEIT Downloads API Token 配置](docs/screenshots/faceit-token.png)
 
@@ -127,9 +130,9 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 - **Electron 38**：主进程 + preload + 渲染进程，`contextIsolation: true`。
 - **原生 HTML / CSS / JavaScript**：单页应用，无 React / Vue / 构建步骤。
 - **5EPlay 数据节点**：实时赛程、比赛详情、战队、选手、地图、赔率、Valve 排名。
-- **FACEIT**：选手昵称解析、最近比赛历史、Downloads API 签名下载；本地 Python + `curl_cffi edge101` 通过 Cloudflare，Token 用 Electron `safeStorage` 加密。
+- **FACEIT**：官方 Data API（玩家资料与最近 20 场）、昵称解析、Downloads API 签名下载；Data API Key 与 Downloads Token 分别用 Electron `safeStorage` 加密。
 - **HLTV**：官方世界排名、比赛页、Demo 链接；通过本地 Python 解析 Cloudflare 保护页面。
-- **Python 3.13 + curl_cffi + BeautifulSoup + lxml + zstandard**：HLTV 页面、R2 下载链路、FACEIT 数据与 `.dem.zst` 解压。
+- **内置 Python 3.13 + curl_cffi + BeautifulSoup + lxml + zstandard**：HLTV 页面、R2 下载链路、FACEIT 数据与 `.dem.zst` 解压；安装包自带解释器，不要求系统 Python。
 - **Window / PowerShell**：便携版打包、CS2 安装路径检测、Demo 解压与启动。
 
 ### 数据流
@@ -161,8 +164,8 @@ FACEIT 昵称 ─> scripts/faceit-demo.py ─> 最近 20 场
 - Windows 10 / 11
 - Node.js 20+（开发时使用 24.17.0）
 - npm 10+
-- Python 3.13（仅 Demo / FACEIT 天梯需要；依赖已放在 `vendor/py`，也可用 `requirements.txt` 自行安装）
-- WinRAR 或 UnRAR（Demo 解压）
+- Python 3.13 可不用另装：开发/安装包均优先使用 `vendor/python/python.exe`；依赖已放在 `vendor/py`，也可用 `requirements.txt` 自行安装
+- WinRAR 或 UnRAR（HLTV RAR Demo 解压）
 - 已安装 CS2（Demo 播放需要；不安装也能查看赛程和其他功能）
 
 ### 安装与运行
@@ -181,13 +184,11 @@ $env:TMP  = "$PWD\.tmp"
 npm start
 ```
 
-如果 Demo 下载提示缺少 Python 包：
+安装包与便携版已内置 Python 3.13 和 `vendor/py` 依赖，普通使用无需安装 Python。只有在自定义 `CS2_NEXUS_PYTHON` 指向外部解释器、或开发时需要更新依赖，才执行：
 
 ```powershell
 python -m pip install -r requirements.txt
 ```
-
-应用默认优先使用 `vendor/py` 中的依赖，因此大多数情况下不需要额外安装。
 
 ### 打包便携版
 
@@ -233,6 +234,7 @@ cs2-nexus/
 │  ├─ parse-hltv-rank.py
 │  └─ ...
 ├─ vendor/py/              # 内置 Python 依赖（curl_cffi 等）
+├─ vendor/python/          # 内置 Python 3.13 embeddable（安装版无需系统 Python）
 └─ docs/screenshots/       # README 截图
 ```
 
@@ -246,7 +248,7 @@ cs2-nexus/
 | Valve 区域积分榜 | 5E `valve_rank` 镜像 |
 | HLTV 世界排名 | HLTV 官方榜单 |
 | 直播主播 | 斗鱼、虎牙、抖音公开直播页 |
-| FACEIT 天梯 | `www.faceit.com/api/users/v1/nicknames/{nickname}` + `api.faceit.com/stats/...`；Demo 自动下载走 `api.faceit.com/download/v2/demos/download`（需用户 Token） |
+| FACEIT 天梯 | `open.faceit.com/data/v4` 官方 Data API（需用户 Server-side Key，读取玩家资料与最近比赛）；昵称解析用 `www.faceit.com/api/users/v1/nicknames/{nickname}`；Demo 自动下载走 `api.faceit.com/download/v2/demos/download`（需用户 Token） |
 | Demo | HLTV 比赛页 → R2 下载直链；FACEIT Downloads API（Token）或官方房间 Watch Demo → 下载目录监听/本地导入 |
 | Major 作业 | 5E 全量比赛接口 + 本地选择 |
 
@@ -254,7 +256,8 @@ cs2-nexus/
 
 - **平台接口不是官方稳定 API**，改版、限流或反爬可能导致偶发失败；赛程、排名、战队等已有本地快照兜底。
 - **直播匹配不是官方映射**。平台没有公开“赛事-房间”关系，只能按标题、队名、中文别名和房间页标签匹配；抖音尤其容易出现标题不含对阵的情况，此时会明确标注“分区在播”。
-- **HLTV Demo 需要本地 Python 3.13 + curl_cffi + WinRAR**；纯前端或没有 Python 的环境无法下载 Demo。仓库不附带 Demo 文件。
+- **FACEIT 天梯数据需要 Data API Key**：匿名历史接口已被 FACEIT 限制并返回 403；应用改为官方 `open.faceit.com/data/v4`，用户在设置里保存免费 Server-side Key 后才能读取最近 20 场。Key 仅本机 DPAPI 加密，不写日志、不上传。
+- **HLTV Demo 使用内置 Python 3.13 + curl_cffi + WinRAR**；安装包/便携版无需系统 Python。仓库不附带 Demo 文件。
 - **FACEIT 天梯 Demo 的自动下载需要官方授权**：旧 CDN 域名已不可解析，官方 Downloads API 要求单独申请、带 Downloads scope 的 Access Token。本程序不内置凭证、不伪造签名、不使用浏览器登录态绕过；没有 Token 时只能走官方房间 Watch Demo，再通过下载目录监听或手动导入。
 - **Major 作业后续阶段**在上一阶段结束前是 TBD；页面会显示等待，不做猜测。
 - **完美世界 PVP 公开站**主要提供天梯 / 赛季数据，没有职业战队赛事 API；职业赛事数据以 5E + HLTV 为主。

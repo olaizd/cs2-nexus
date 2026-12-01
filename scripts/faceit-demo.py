@@ -32,6 +32,7 @@ HEADERS = {
 }
 API = "https://api.faceit.com"
 WEB = "https://www.faceit.com"
+DATA_API = "https://open.faceit.com/data/v4"
 DOWNLOAD_API = f"{API}/download/v2/demos/download"
 
 
@@ -56,8 +57,10 @@ def get(url, **kwargs):
             return r
         if r.status_code == 404:
             fail("未找到该 FACEIT 玩家或比赛")
+        if r.status_code in (401, 403):
+            fail("FACEIT 已限制匿名比赛数据（HTTP 403）；请在终端设置中保存 Data API Key 后重试。")
         last = f"HTTP {r.status_code}"
-        if r.status_code not in (403, 429, 503):
+        if r.status_code not in (429, 503):
             break
     fail(f"FACEIT 数据节点无响应（{last or 'unknown'}）")
 
@@ -68,6 +71,41 @@ def get_json(url):
         return r.json()
     except Exception:
         fail("FACEIT 返回了无法解析的数据")
+
+
+def data_key():
+    return (os.environ.get("FACEIT_DATA_KEY") or "").strip()
+
+
+def data_get(path):
+    key = data_key()
+    if not key:
+        fail("未配置 FACEIT Data API Key；请在终端设置中保存 Server-side API Key 后重试。")
+    headers = {**HEADERS, "Authorization": f"Bearer {key}"}
+    try:
+        r = requests.get(f"{DATA_API}{path}", headers=headers, impersonate="edge101", timeout=45)
+    except Exception as exc:
+        fail(f"FACEIT Data API 连接失败：{exc}")
+    if r.status_code == 200:
+        try:
+            return r.json()
+        except Exception:
+            fail("FACEIT Data API 返回了无法解析的数据")
+    if r.status_code == 404:
+        fail("未找到该 FACEIT 玩家或比赛")
+    detail = ""
+    try:
+        errors = r.json().get("errors") or []
+        if errors and isinstance(errors[0], dict):
+            detail = str(errors[0].get("message") or "")
+    except Exception:
+        pass
+    if r.status_code in (400, 401, 403):
+        suffix = f"：{detail}" if detail else ""
+        fail(f"FACEIT Data API Key 无效或未授权（HTTP {r.status_code}）{suffix}；请重新生成 Server-side API Key。")
+    if r.status_code == 429:
+        fail("FACEIT Data API 请求过于频繁（HTTP 429）；请稍后再试。")
+    fail(f"FACEIT Data API 请求失败（HTTP {r.status_code}）")
 
 
 def post_json(url, payload, token):
@@ -112,7 +150,114 @@ def as_float(value, default=0.0):
         return default
 
 
+def to_epoch_seconds(value):
+    if value is None or value == "":
+        return 0
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        try:
+            n = int(float(text))
+            return to_epoch_seconds(n)
+        except Exception:
+            pass
+        try:
+            from datetime import datetime, timezone
+            return int(datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=timezone.utc).timestamp())
+        except Exception:
+            return 0
+    try:
+        n = int(float(value))
+    except Exception:
+        return 0
+    if n > 10**15:
+        n //= 1000000
+    elif n > 10**12:
+        n //= 1000
+    return n
+
+
+def pick(mapping, *names):
+    if not isinstance(mapping, dict):
+        return ""
+    for name in names:
+        if name in mapping and mapping[name] not in (None, ""):
+            return mapping[name]
+    normalized = {str(k).strip().lower().replace(" ", "_"): v for k, v in mapping.items()}
+    for name in names:
+        key = str(name).strip().lower().replace(" ", "_")
+        if key in normalized and normalized[key] not in (None, ""):
+            return normalized[key]
+    return ""
+
+
+def as_percent(value):
+    return as_int(str(value or "").replace("%", "").strip())
+
+
+def fetch_official_history(user_id):
+    data = data_get(f"/players/{quote(str(user_id), safe='')}/games/cs2/stats?limit=20&offset=0")
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    out = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        stats = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+        if not stats:
+            stats = item.get("match_stats") if isinstance(item.get("match_stats"), dict) else {}
+        rounds = item.get("round_stats") if isinstance(item.get("round_stats"), dict) else {}
+        match_id = str(pick(stats, "Match Id", "match_id") or pick(item, "match_id") or "").strip()
+        if not match_id or match_id in seen:
+            continue
+        seen.add(match_id)
+        result_raw = str(pick(stats, "Result", "result") or "").strip().lower()
+        if result_raw in ("1", "win", "true", "won"):
+            result = "win"
+        elif result_raw in ("0", "loss", "false", "lost"):
+            result = "loss"
+        else:
+            result = ""
+        kills = as_int(pick(stats, "Kills", "kills"))
+        deaths = as_int(pick(stats, "Deaths", "deaths"))
+        assists = as_int(pick(stats, "Assists", "assists"))
+        kd = as_float(pick(stats, "K/D Ratio", "K/D", "kd"))
+        if not kd and deaths:
+            kd = round(kills / deaths, 2)
+        date = to_epoch_seconds(
+            pick(stats, "Match Finished At", "Finished At", "finished_at")
+            or pick(item, "finished_at", "date")
+        )
+        team = str(pick(stats, "Team", "team") or "")
+        out.append({
+            "matchId": match_id,
+            "date": date,
+            "map": str(pick(rounds, "Map", "map") or pick(stats, "Map", "map") or pick(item, "map") or ""),
+            "score": str(pick(rounds, "Score", "score") or pick(stats, "Score", "score") or ""),
+            "result": result,
+            "team": team.replace("team_", ""),
+            "kills": kills,
+            "assists": assists,
+            "deaths": deaths,
+            "kd": kd,
+            "adr": as_float(pick(stats, "ADR", "adr")),
+            "hs": as_percent(pick(stats, "Headshots %", "Headshots%", "hs")),
+            "elo": as_int(pick(stats, "Elo", "elo") or pick(item, "elo")),
+            "eloDelta": as_int(pick(stats, "Elo Change", "elo_delta") or pick(item, "elo_delta")),
+            "region": str(pick(stats, "Region", "region") or ""),
+            "status": str(pick(stats, "Status", "status") or "FINISHED"),
+        })
+    out.sort(key=lambda x: x.get("date") or 0, reverse=True)
+    return out[:20]
+
+
 def fetch_history(user_id):
+    key = data_key()
+    if key:
+        return fetch_official_history(user_id)
     url = f"{API}/stats/v1/stats/time/users/{quote(str(user_id), safe='')}/games/cs2?page=0&size=20"
     data = get_json(url)
     if not isinstance(data, list):
@@ -130,7 +275,7 @@ def fetch_history(user_id):
         loss = str(item.get("i10", "")) == "0"
         out.append({
             "matchId": match_id,
-            "date": as_int(item.get("date") or item.get("created_at")) // 1000,
+            "date": to_epoch_seconds(item.get("date") or item.get("created_at")),
             "map": str(item.get("i1") or ""),
             "score": str(item.get("i18") or ""),
             "result": "win" if win else ("loss" if loss else ""),
@@ -154,23 +299,30 @@ def profile(nickname):
     nickname = (nickname or "").strip()
     if not nickname:
         fail("请输入 FACEIT 昵称")
-    payload = get_json(f"{WEB}/api/users/v1/nicknames/{quote(nickname, safe='')}")
-    p = payload.get("payload") if isinstance(payload, dict) else None
-    if not isinstance(p, dict) or not p.get("id"):
+    key = data_key()
+    if key:
+        payload = data_get(f"/players?nickname={quote(nickname, safe='')}&game=cs2")
+        p = payload if isinstance(payload, dict) else None
+    else:
+        payload = get_json(f"{WEB}/api/users/v1/nicknames/{quote(nickname, safe='')}")
+        p = payload.get("payload") if isinstance(payload, dict) else None
+    if not isinstance(p, dict) or not (p.get("id") or p.get("player_id")):
         fail(f"未找到 FACEIT 玩家：{nickname}")
     games = p.get("games") if isinstance(p.get("games"), dict) else {}
     cs2 = games.get("cs2") if isinstance(games.get("cs2"), dict) else {}
+    player_id = str(p.get("player_id") or p.get("id") or "")
+    display_name = str(p.get("nickname") or nickname)
     prof = {
-        "id": str(p.get("id") or ""),
-        "nickname": str(p.get("nickname") or nickname),
+        "id": player_id,
+        "nickname": display_name,
         "avatar": str(p.get("avatar") or ""),
         "country": str(p.get("country") or "").lower(),
         "elo": as_int(cs2.get("faceit_elo")),
         "level": as_int(cs2.get("skill_level")),
         "region": str(cs2.get("region") or ""),
-        "steamId": str(cs2.get("game_id") or ""),
-        "steamName": str(cs2.get("game_name") or ""),
-        "profileUrl": f"{WEB}/en/players/{quote(str(p.get('nickname') or nickname), safe='')}",
+        "steamId": str(cs2.get("game_player_id") or cs2.get("game_id") or ""),
+        "steamName": str(cs2.get("game_player_name") or cs2.get("game_name") or ""),
+        "profileUrl": str(p.get("faceit_url") or f"{WEB}/en/players/{quote(display_name, safe='')}").replace("{lang}", "en"),
     }
     matches = fetch_history(prof["id"])
     wins = sum(1 for m in matches if m.get("result") == "win")

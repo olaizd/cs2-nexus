@@ -42,6 +42,7 @@ for (const script of ['hltv-demo.py', 'faceit-demo.py']) {
   fs.copyFileSync(path.join(ROOT, 'scripts', script), path.join(APP, 'scripts', script));
 }
 copyDir(path.join(ROOT, 'vendor', 'py'), path.join(APP, 'vendor', 'py'), (s) => !s.includes('__pycache__') && !s.endsWith('.pyc'));
+copyDir(path.join(ROOT, 'vendor', 'python'), path.join(APP, 'vendor', 'python'), (s) => !s.includes('__pycache__') && !s.endsWith('.pyc'));
 
 // Data next to the exe (portable, writable)
 const DATA = path.join(DIST, 'data');
@@ -87,15 +88,17 @@ fs.writeFileSync(path.join(DIST, '启动说明.txt'), [
   '',
   '职业哥天梯 Demo',
   '- 左侧导航“天梯 Demo”进入；输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。',
+  '- 首次使用需在“终端设置 → FACEIT Data API”保存免费 Server-side API Key；FACEIT 已限制匿名历史接口。',
+  '- Data API Key 只用于读取玩家资料/战绩，与 Downloads API Token 不同，两者可分别配置。',
   '- 每场显示 K/D/A、ADR、HS%、ELO 变化、F1/F2 原始比分与对局时间。',
   '- 点“FACEIT 观看”打开官方房间，程序同时监听系统下载目录。',
   '- 在浏览器点 Watch Demo 下载 .dem.zst；下载完成后自动解压进 Demo 中枢，也可用“导入 .zst”手动选择。',
   '- 如已申请到 FACEIT Downloads API Token，在“终端设置”保存后可点每场“自动下载”，走官方签名接口。',
-  '- Token 仅本机 DPAPI 加密保存，不写日志、不上传；没有 Token 时监听导入仍可用，不绕过授权。',
+  '- 两个 Key 都仅本机 DPAPI 加密保存，不写日志、不上传；没有下载 Token 时监听导入仍可用，不绕过授权。',
   '',
   'Demo 与 CS2',
   '- HLTV Demo 下载不需要人机验证：程序用本地 Python 指纹链路解析页面并直连 R2。',
-  '- 需要系统已安装 Python 3.13（PATH 中可找到 python）；依赖已内置，不联网安装。',
+  '- 已内置 Python 3.13 运行时，无需另装 Python；依赖已内置，不联网安装。',
   '- HLTV 下载后自动用 WinRAR 解压，复制 .dem 到 CS2 目录并启动 +playdemo。',
   '- FACEIT 天梯 Demo 支持 Token 自动下载，或“官方页面 Watch Demo + 下载目录监听自动导入”，统一进入 Demo 中枢。',
   '- CS2 安装目录可在“终端设置”中重新检测。',
