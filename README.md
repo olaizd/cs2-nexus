@@ -164,7 +164,7 @@ FACEIT 昵称 ─> scripts/faceit-demo.py ─> 最近 20 场
 - Windows 10 / 11
 - Node.js 20+（开发时使用 24.17.0）
 - npm 10+
-- Python 3.13 可不用另装：开发/安装包均优先使用 `vendor/python/python.exe`；依赖已放在 `vendor/py`，也可用 `requirements.txt` 自行安装
+- Python 3.13：安装包/便携版已内置；源码仓库不提交解释器，开发时使用系统 Python 3.13，或自行把 embeddable 解压到 `vendor/python/`
 - WinRAR 或 UnRAR（HLTV RAR Demo 解压）
 - 已安装 CS2（Demo 播放需要；不安装也能查看赛程和其他功能）
 
@@ -184,7 +184,7 @@ $env:TMP  = "$PWD\.tmp"
 npm start
 ```
 
-安装包与便携版已内置 Python 3.13 和 `vendor/py` 依赖，普通使用无需安装 Python。只有在自定义 `CS2_NEXUS_PYTHON` 指向外部解释器、或开发时需要更新依赖，才执行：
+安装包与便携版已内置 Python 3.13 和 `vendor/py` 依赖，普通使用无需安装 Python。源码 checkout 不含 `vendor/python`，开发时请使用系统 Python 3.13；也可以自定义 `CS2_NEXUS_PYTHON` 指向外部解释器。需要更新依赖时执行：
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -234,7 +234,7 @@ cs2-nexus/
 │  ├─ parse-hltv-rank.py
 │  └─ ...
 ├─ vendor/py/              # 内置 Python 依赖（curl_cffi 等）
-├─ vendor/python/          # 内置 Python 3.13 embeddable（安装版无需系统 Python）
+├─ vendor/python/          # 安装包/便携版内置的 Python 3.13（源码仓库不提交）
 └─ docs/screenshots/       # README 截图
 ```
 
