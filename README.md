@@ -13,7 +13,7 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
 
-- `CS2-NEXUS-Setup-1.2.0.exe`：约 254 MB，双击运行。
+- `CS2-NEXUS-Setup-1.3.0.exe`：约 96 MB，双击运行。
 - 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
 - 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
 - 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”；可以点“更多信息 → 仍要运行”。
@@ -98,11 +98,15 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 
 - 左侧“天梯 Demo”输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。
 - 页面显示 FACEIT 等级 / ELO、近 20 场胜率、平均 K/D、平均 ADR，以及每场的 K/D/A、ADR、HS%、ELO 变化和 F1/F2 原始比分。
-- 点 **FACEIT 观看** 打开官方对局房间；在浏览器里点 Watch Demo 下载 `.dem.zst`。
-- 回到本页点 **导入 .zst**，选择刚下载的文件，程序用本地 `zstandard` 解压为 `.dem`，写入 Demo 中枢，可直接观看或复制到 CS2。
-- FACEIT 已把 Demo 直链收紧为私有 Downloads API，第三方应用需要单独申请 Access Token；本程序**不内置凭证、不伪造签名**，只做官方页面入口与本地导入。
+- 点 **FACEIT 观看** 打开官方对局房间，同时开始监听系统下载目录；浏览器里点 Watch Demo 下载 `.dem.zst` 后，程序检测到稳定文件会自动解压为 `.dem` 并写入 Demo 中枢。
+- 也可以随时点 **导入 .zst** 手动选择文件；两种方式都落到 `data/demos/faceit`，可直接观看或复制到 CS2。
+- 如果已向 FACEIT 申请到带 Downloads API scope 的 Access Token，在“终端设置 → FACEIT Downloads API”保存后，每场会多出 **自动下载** 按钮：程序调用官方 `POST /download/v2/demos/download` 换取签名直链再下载。
+- Token 仅用 Windows DPAPI（Electron `safeStorage`）加密保存在本机 `data/app/settings.json`，不写入日志、不上传；没有 Token 时监听导入仍可用。
+- FACEIT 已把 Demo 直链收紧为私有 Downloads API，本程序**不内置凭证、不伪造签名、不使用浏览器登录态绕过授权**；能否自动下载取决于是否持有有效 Token。
 
 ![职业哥天梯 Demo](docs/screenshots/ladder.png)
+
+![FACEIT Downloads API Token 配置](docs/screenshots/faceit-token.png)
 
 ---
 
@@ -123,7 +127,7 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 - **Electron 38**：主进程 + preload + 渲染进程，`contextIsolation: true`。
 - **原生 HTML / CSS / JavaScript**：单页应用，无 React / Vue / 构建步骤。
 - **5EPlay 数据节点**：实时赛程、比赛详情、战队、选手、地图、赔率、Valve 排名。
-- **FACEIT**：选手昵称解析与最近比赛历史；本地 Python + `curl_cffi edge101` 通过 Cloudflare。
+- **FACEIT**：选手昵称解析、最近比赛历史、Downloads API 签名下载；本地 Python + `curl_cffi edge101` 通过 Cloudflare，Token 用 Electron `safeStorage` 加密。
 - **HLTV**：官方世界排名、比赛页、Demo 链接；通过本地 Python 解析 Cloudflare 保护页面。
 - **Python 3.13 + curl_cffi + BeautifulSoup + lxml + zstandard**：HLTV 页面、R2 下载链路、FACEIT 数据与 `.dem.zst` 解压。
 - **Window / PowerShell**：便携版打包、CS2 安装路径检测、Demo 解压与启动。
@@ -139,8 +143,9 @@ HLTV 排名 ───┘                         │
 
 HLTV 比赛页 ─> scripts/hltv-demo.py ─> R2 分段下载 ─> UnRAR ─> data/demos/*.dem
 
-FACEIT 昵称 ─> scripts/faceit-demo.py ─> 最近 20 场 ─> 浏览器 Watch Demo
-                                                    └─> 导入 .dem.zst ─> zstandard ─> data/demos/faceit/*.dem
+FACEIT 昵称 ─> scripts/faceit-demo.py ─> 最近 20 场
+                                      ├─> 浏览器 Watch Demo ─> Downloads 监听 ─> zstandard ─> data/demos/faceit/*.dem
+                                      └─> Downloads API Token ─> 官方签名直链 ─> zstandard ─> data/demos/faceit/*.dem
 ```
 
 - 每 **60 秒**拉取 5E 实时赛程 / 赛果。
@@ -241,8 +246,8 @@ cs2-nexus/
 | Valve 区域积分榜 | 5E `valve_rank` 镜像 |
 | HLTV 世界排名 | HLTV 官方榜单 |
 | 直播主播 | 斗鱼、虎牙、抖音公开直播页 |
-| FACEIT 天梯 | `www.faceit.com/api/users/v1/nicknames/{nickname}` + `api.faceit.com/stats/...` |
-| Demo | HLTV 比赛页 → R2 下载直链；FACEIT 官方房间下载 → 本地导入 |
+| FACEIT 天梯 | `www.faceit.com/api/users/v1/nicknames/{nickname}` + `api.faceit.com/stats/...`；Demo 自动下载走 `api.faceit.com/download/v2/demos/download`（需用户 Token） |
+| Demo | HLTV 比赛页 → R2 下载直链；FACEIT Downloads API（Token）或官方房间 Watch Demo → 下载目录监听/本地导入 |
 | Major 作业 | 5E 全量比赛接口 + 本地选择 |
 
 已知边界：
@@ -250,7 +255,7 @@ cs2-nexus/
 - **平台接口不是官方稳定 API**，改版、限流或反爬可能导致偶发失败；赛程、排名、战队等已有本地快照兜底。
 - **直播匹配不是官方映射**。平台没有公开“赛事-房间”关系，只能按标题、队名、中文别名和房间页标签匹配；抖音尤其容易出现标题不含对阵的情况，此时会明确标注“分区在播”。
 - **HLTV Demo 需要本地 Python 3.13 + curl_cffi + WinRAR**；纯前端或没有 Python 的环境无法下载 Demo。仓库不附带 Demo 文件。
-- **FACEIT 天梯 Demo 不能由第三方直接下载**：旧 CDN 域名已不可解析，官方 Downloads API 要求单独申请的 Access Token。本程序只提供官方房间入口与本地 `.dem.zst` 导入，不内置凭证、不绕过授权；可下载性取决于用户在 FACEIT 页面看到的 Watch Demo 权限。
+- **FACEIT 天梯 Demo 的自动下载需要官方授权**：旧 CDN 域名已不可解析，官方 Downloads API 要求单独申请、带 Downloads scope 的 Access Token。本程序不内置凭证、不伪造签名、不使用浏览器登录态绕过；没有 Token 时只能走官方房间 Watch Demo，再通过下载目录监听或手动导入。
 - **Major 作业后续阶段**在上一阶段结束前是 TBD；页面会显示等待，不做猜测。
 - **完美世界 PVP 公开站**主要提供天梯 / 赛季数据，没有职业战队赛事 API；职业赛事数据以 5E + HLTV 为主。
 - 本项目只在 Windows 上开发和验证；Linux / macOS 未测试。

@@ -112,7 +112,8 @@
     playerQuery: '', playerResults: [], playerTotal: 0, playerGlobalTotal: 0, playerPage: 1, playerPages: 1,
     playerLoading: false, playerError: '', playerLoaded: false, playerRequestId: 0, playerTimer: 0,
     ladderQuery: '', ladderProfile: null, ladderStats: null, ladderMatches: [], ladderLoading: false,
-    ladderError: '', ladderLoaded: false, ladderRequestId: 0, ladderJobs: {},
+    ladderError: '', ladderLoaded: false, ladderRequestId: 0, ladderJobs: {}, ladderWatch: null,
+    faceitTokenConfigured: false, faceitDownloads: '',
     demoJobs: {},
     major: null, majorPicks: {}, majorStage: 'stage1', majorSlot: null, majorLoading: false, majorError: '',
     modal: null,
@@ -184,6 +185,8 @@
     S.hltvOfficial = snap.hltvOfficial || [];
     S.favorite = snap.favorite;
     S.settings = snap.settings || {};
+    S.faceitTokenConfigured = !!snap.faceitTokenConfigured;
+    S.faceitDownloads = snap.faceitDownloads || '';
     if (snap.demos) S.demos = snap.demos;
     if (snap.cs2Path) S.cs2Path = snap.cs2Path;
     S.auto = snap.auto || S.auto;
@@ -249,6 +252,48 @@
       const pill = $('#autoPill');
       if (pill) { pill.classList.add('flash'); setTimeout(() => pill.classList.remove('flash'), 1200); }
       if (S.view === 'major' && !S.majorLoading && !S.majorSlot) loadMajor(true);
+    });
+    window.nexus.onFaceitProgress((d) => {
+      if (!d || !d.id) return;
+      const active = ['resolving', 'progressing', 'extracting'].includes(d.state);
+      S.ladderJobs[d.id] = {
+        active,
+        percent: Number(d.percent) || 0,
+        label: d.label || (d.state === 'extracting' ? '解压中…' : '下载中…'),
+      };
+      if (S.view === 'ladder') paintLadder();
+    });
+    window.nexus.onFaceitWatch(async (d) => {
+      if (!d || !d.id) return;
+      if (d.state === 'watching') {
+        S.ladderWatch = { id: d.id, state: 'watching', dir: d.dir, expiresAt: d.expiresAt };
+        if (S.view === 'ladder') paintLadder();
+        return;
+      }
+      if (d.state === 'importing') {
+        S.ladderWatch = { id: d.id, state: 'importing', dir: d.dir };
+        if (S.view === 'ladder') paintLadder();
+        toast('检测到浏览器 Demo', '正在解压并写入 Demo 中枢…', 'ok');
+        return;
+      }
+      if (d.state === 'done') {
+        S.ladderWatch = null;
+        try { S.demos = await window.nexus.listDemos(); } catch {}
+        if (S.view === 'ladder') paintLadder();
+        toast('天梯 Demo 已自动导入', d.name ? `${d.name} 已解压` : '浏览器下载已解压', 'ok');
+        return;
+      }
+      if (d.state === 'error') {
+        S.ladderWatch = null;
+        if (S.view === 'ladder') paintLadder();
+        toast('自动导入失败', d.message || '文件不可用', 'err');
+        return;
+      }
+      if (d.state === 'stopped') {
+        if (S.ladderWatch && S.ladderWatch.id === d.id) S.ladderWatch = null;
+        if (S.view === 'ladder') paintLadder();
+        if (d.reason === 'expired') toast('下载监听已过期', '可重新点 FACEIT 观看再试', 'err');
+      }
     });
     window.nexus.onWinState(({ maximized }) => document.body.classList.toggle('maximized', maximized));
     document.addEventListener('keydown', (e) => {
@@ -366,6 +411,26 @@
         render();
       }
     }));
+    v.querySelectorAll('[data-faceit-token-save]').forEach(b => b.addEventListener('click', saveFaceitToken));
+    v.querySelectorAll('[data-faceit-token-clear]').forEach(b => b.addEventListener('click', clearFaceitToken));
+    v.querySelectorAll('[data-ladder-token]').forEach(b => b.addEventListener('click', () => navigate('settings')));
+    const ladderList = $('#ladderMatches');
+    if (ladderList) ladderList.addEventListener('click', (e) => {
+      const stop = e.target.closest('[data-ladder-watch-stop]');
+      if (stop) {
+        window.nexus.stopFaceitWatch().catch(() => {});
+        S.ladderWatch = null;
+        paintLadder();
+        toast('已停止下载监听', '可以重新点 FACEIT 观看开始监听', 'ok');
+        return;
+      }
+      const watch = e.target.closest('[data-ladder-watch]');
+      if (watch) return watchLadderDemo(watch.dataset.ladderWatch);
+      const dl = e.target.closest('[data-ladder-download]');
+      if (dl && !dl.disabled) return downloadLadderDemo(dl.dataset.ladderDownload);
+      const imp = e.target.closest('[data-ladder-import]');
+      if (imp) return importLadderDemo(imp.dataset.ladderImport || '');
+    });
     v.querySelectorAll('[data-open-url]').forEach(b => b.addEventListener('click', () => window.nexus.openExternal(b.dataset.openUrl)));
     v.querySelectorAll('.sch-query').forEach(inp => inp.addEventListener('input', () => { S.schQuery = inp.value; rerenderKeepingFocus('.sch-query'); }));
     v.querySelectorAll('.sch-event-select').forEach(sel => sel.addEventListener('change', () => { S.schEvent = sel.value; render(); }));
@@ -447,7 +512,7 @@
       clearLadder();
     }));
     v.querySelectorAll('[data-ladder-refresh]').forEach(b => b.addEventListener('click', () => loadLadder(S.ladderQuery, true)));
-    v.querySelectorAll('[data-ladder-import]').forEach(b => b.addEventListener('click', () => importLadderDemo(b.dataset.ladderImport || '')));
+    v.querySelectorAll('.pd-toolbar [data-ladder-import]').forEach(b => b.addEventListener('click', () => importLadderDemo(b.dataset.ladderImport || '')));
   }
 
   async function setFavorite(id) {
@@ -458,6 +523,27 @@
       if (S.view === 'home') render();
       toast('主队已锁定', `${fav.name} 已接入总览雷达`, 'ok');
     } catch (e) { toast('设置失败', e.message, 'err'); }
+  }
+
+  async function saveFaceitToken() {
+    const input = $('#faceitTokenInput');
+    const token = input ? input.value.trim() : '';
+    if (!token) { toast('没有输入 Token', '请粘贴 FACEIT Downloads API Access Token', 'err'); return; }
+    try {
+      const st = await window.nexus.setFaceitToken(token);
+      S.faceitTokenConfigured = !!st.configured;
+      render();
+      toast('FACEIT Token 已保存', '已使用 Windows DPAPI 加密保存在本机', 'ok');
+    } catch (e) { toast('Token 保存失败', e.message, 'err'); }
+  }
+
+  async function clearFaceitToken() {
+    try {
+      const st = await window.nexus.clearFaceitToken();
+      S.faceitTokenConfigured = !!st.configured;
+      render();
+      toast('FACEIT Token 已清除', '自动下载已关闭，Watch Demo 自动导入仍可用', 'ok');
+    } catch (e) { toast('Token 清除失败', e.message, 'err'); }
   }
 
   async function refreshData() {
@@ -1174,6 +1260,12 @@
         <div class="set-row"><div class="si"><b>CS2 安装目录</b><span>用于复制 .dem 并启动 +playdemo</span></div><div class="sv">${esc(S.cs2Path || '未检测')}</div><button class="btn small" data-detect-cs2>${icon('gamepad')} 检测</button></div>
         <div class="set-row"><div class="si"><b>数据存储根目录</b><span>所有缓存、Demo、日志均保存在 F 盘</span></div><div class="sv">${esc(path.root || 'F:\\工作区\\cs2-nexus')}</div><button class="icon-btn" data-open-folder="data">${icon('external')}</button></div>
       </div></div>
+      <div class="panel"><div class="panel-head"><h3>FACEIT Downloads API</h3><span class="tag">TOKEN</span></div><div class="panel-body">
+        <div class="set-row"><div class="si"><b>自动下载令牌</b><span>仅保存在本机，使用 Windows DPAPI 加密；不会写入日志或上传</span></div><span class="pill ${S.faceitTokenConfigured ? 'lime' : 'amber'}">${S.faceitTokenConfigured ? 'CONFIGURED' : 'NOT SET'}</span></div>
+        <div class="faceit-token-row"><input id="faceitTokenInput" type="password" placeholder="粘贴 FACEIT Downloads API Access Token" autocomplete="off" spellcheck="false" /><button class="btn small primary" data-faceit-token-save>${icon('lock')} 保存</button>${S.faceitTokenConfigured ? '<button class="btn small ghost" data-faceit-token-clear>清除</button>' : ''}</div>
+        <div class="faceit-token-hint">申请入口 <button class="linkish" data-open-url="https://fce.gg/downloads-api-application">fce.gg/downloads-api-application</button> · 官方审核约 30 天。没有 Token 时仍可使用 Watch Demo + 自动导入。</div>
+        <div class="set-row"><div class="si"><b>浏览器下载监听目录</b><span>点击 FACEIT 观看后监听新 .dem.zst 并自动导入；源文件留在浏览器下载目录，解压到 F 盘</span></div><div class="sv">${esc(S.faceitDownloads || '系统 Downloads')}</div></div>
+      </div></div>
       <div class="panel"><div class="panel-head"><h3>数据链路</h3><span class="tag">LINKS</span></div><div class="panel-body">
         <div class="set-row"><div class="si"><b>5E PLAY 赛事节点</b><span>赛程 / 战队 / 赛前赔率 / 比赛详情</span></div><span class="pill lime">ONLINE</span></div>
         <div class="set-row"><div class="si"><b>VALVE REGIONAL STANDINGS</b><span>V社官方区域积分榜 · 395 支战队</span></div><span class="pill lime">SYNCED</span></div>
@@ -1185,7 +1277,7 @@
         <div class="set-row"><div class="si"><b>Demo 仓库</b><span>${esc(path.demos || '')}</span></div><button class="btn small ghost" data-open-folder="demos">${icon('folder')} 打开</button></div>
         <div class="set-row"><div class="si"><b>缓存目录</b><span>${esc(path.cache || '')}</span></div><span class="pill">F DRIVE ONLY</span></div>
       </div></div>
-      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.2.0</span></div><div class="panel-body">
+      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.3.0</span></div><div class="panel-body">
         <div class="source-box" style="border:0;padding:0;background:transparent"><div class="label">CS2 NEXUS / TACTICAL TERMINAL</div><p>面向 CS2 赛事观察者的本地桌面终端。整合 V社与 HLTV 双排名、5E 赛程与战队档案、选手数据库、FACEIT 职业哥天梯索引、赛前胜率推演、HLTV Demo 下载与 CS2 回放链路。所有数据、缓存与 Demo 均保存在 F 盘，不写入 C 盘。</p></div>
         <div class="tag-line" style="margin-top:12px"><span class="pill">Electron 38</span><span class="pill">NODE 24</span><span class="pill">5E DATA</span><span class="pill">FACEIT LADDER</span><span class="pill">HLTV BRIDGE</span></div>
         <div style="margin-top:14px;display:flex;gap:7px"><button class="btn small" data-open-folder="data">${icon('database')} 数据目录</button><button class="btn small ghost" data-open-url="https://www.hltv.org/ranking/teams">${icon('external')} HLTV 排名</button></div>
@@ -1376,7 +1468,7 @@
         <div class="pd-hero-main">
           <div class="eyebrow">FACEIT PRO LADDER / REPLAY NODE</div>
           <h1 class="pd-title">职业哥天梯 Demo</h1>
-          <p class="pd-desc">搜索职业选手的 FACEIT 昵称，读取最近 20 场 CS2 5v5 排位与 K/D、ADR、ELO。FACEIT 已收紧 Demo 下载：点「FACEIT 观看」在对局页点 Watch Demo，再用「导入 .zst」解压进本地 Demo 中枢。</p>
+          <p class="pd-desc">搜索职业选手的 FACEIT 昵称，读取最近 20 场 CS2 5v5 排位与 K/D、ADR、ELO。配置 Downloads API Token 后可一键自动下载；没有 Token 时点「FACEIT 观看」，应用会监听浏览器下载并自动解压导入。</p>
           <div class="pd-search ladder-searchbox">
             ${icon('search')}
             <input id="ladderSearch" value="${esc(S.ladderQuery)}" placeholder="输入 FACEIT 昵称，例如 ZywOo / donk / m0NESY" autocomplete="off" spellcheck="false" />
@@ -1393,7 +1485,7 @@
         </div>
       </div>
       <div class="pd-body">
-        <div class="pd-toolbar"><div class="pd-toolbar-left"><span class="tag">LADDER MATCHES</span><span id="ladderStatus">${esc(status)}</span></div><div class="pd-toolbar-right"><button class="btn small ghost" data-ladder-import>${icon('download')} 导入 .zst</button><button class="btn small ghost" data-open-folder="demos">${icon('folder')} Demo 目录</button><button class="btn small ghost" data-ladder-refresh>${icon('refresh')} 刷新</button></div></div>
+        <div class="pd-toolbar"><div class="pd-toolbar-left"><span class="tag">LADDER MATCHES</span><span id="ladderStatus">${esc(status)}</span></div><div class="pd-toolbar-right"><button class="btn small ghost" data-ladder-token>${icon('lock')} ${S.faceitTokenConfigured ? 'Token 已配置' : '配置 Token'}</button><button class="btn small ghost" data-ladder-import>${icon('download')} 导入 .zst</button><button class="btn small ghost" data-open-folder="demos">${icon('folder')} Demo 目录</button><button class="btn small ghost" data-ladder-refresh>${icon('refresh')} 刷新</button></div></div>
         ${p ? ladderProfileHtml(p, st) : ''}
         <div id="ladderMatches">${ladderMatchesHtml()}</div>
       </div>
@@ -1442,29 +1534,76 @@
         <div class="lm-map"><b>${esc(ladderMapName(m.map))}</b><span>${esc(fmtFull(date))}${m.team ? ` · ${esc(m.team)}` : ''}</span></div>
         <div class="lm-kda"><b>${num(m.kills)} / ${num(m.deaths)} / ${num(m.assists)}</b><span>K / D / A</span></div>
         <div class="lm-metrics"><span>K/D <b>${num(m.kd).toFixed(2)}</b></span><span>ADR <b>${num(m.adr).toFixed(1)}</b></span><span>HS <b>${m.hs ? `${num(m.hs)}%` : '—'}</b></span><span class="${elo > 0 ? 'up' : elo < 0 ? 'down' : ''}">ELO <b>${elo > 0 ? '+' : ''}${elo || '—'}</b></span></div>
-        <div class="lm-action">${local ? `<button class="btn small primary" data-demo-play="${esc(id)}">${icon('play')} 观看</button><button class="icon-btn" data-demo-reveal="${esc(id)}" title="打开所在文件夹">${icon('folder')}</button>` : `<button class="btn small" data-open-url="https://www.faceit.com/en/cs2/room/${esc(id)}">${icon('external')} FACEIT 观看</button><button class="icon-btn" data-ladder-import="${esc(id)}" title="导入浏览器下载的 .dem.zst">${icon('download')}</button>`}</div>
+        <div class="lm-action">${local ? `<button class="btn small primary" data-demo-play="${esc(id)}">${icon('play')} 观看</button><button class="icon-btn" data-demo-reveal="${esc(id)}" title="打开所在文件夹">${icon('folder')}</button>` : (() => {
+          const job = S.ladderJobs[id] || {};
+          const watching = S.ladderWatch && S.ladderWatch.id === id && ['watching', 'importing'].includes(S.ladderWatch.state);
+          return `${S.faceitTokenConfigured ? `<button class="btn small primary" data-ladder-download="${esc(id)}" ${job.active ? 'disabled' : ''}>${icon('download')} ${job.active ? esc(job.label || '下载中…') : '自动下载'}</button>` : ''}${watching ? `<button class="btn small" data-ladder-watch-stop="${esc(id)}">${icon('close')} ${S.ladderWatch.state === 'importing' ? '正在导入…' : '停止监听'}</button>` : `<button class="btn small" data-ladder-watch="${esc(id)}">${icon('external')} FACEIT 观看</button>`}<button class="icon-btn" data-ladder-import="${esc(id)}" title="手动导入浏览器下载的 .dem.zst">${icon('download')}</button>`;
+        })()}</div>
       </div>`;
     }).join('')}</div>
-    <div class="ladder-note">${icon('shield')} FACEIT 已把 Demo 下载收紧为登录后的 Watch Demo：本页只做选手与对局索引，不会伪造签名直链。浏览器下载的 <b>.dem.zst</b> 可直接导入，解压后落到 <b>data/demos/faceit</b>。</div>`;
+    <div class="ladder-note">${icon('shield')} ${S.faceitTokenConfigured ? '已配置 Downloads API Token：自动下载通过 FACEIT 官方签名接口完成，不使用浏览器登录态。' : '未配置 Token：点「FACEIT 观看」后，应用会监听系统下载目录并自动导入；也可手动导入 .dem.zst。'} 解压后的 Demo 落到 <b>data/demos/faceit</b>。</div>`;
   }
 
   function paintLadder() {
     if (S.view !== 'ladder') return;
     const box = $('#ladderMatches');
-    if (box) box.innerHTML = ladderMatchesHtml();
+    if (box) {
+      box.innerHTML = ladderMatchesHtml();
+      box.querySelectorAll('[data-demo-play]').forEach(b => b.addEventListener('click', () => playDemo(b.dataset.demoPlay)));
+      box.querySelectorAll('[data-demo-reveal]').forEach(b => b.addEventListener('click', () => window.nexus.revealDemo(b.dataset.demoReveal)));
+    }
     const status = $('#ladderStatus');
     if (status) status.textContent = S.ladderLoading ? '正在接入 FACEIT 职业哥节点…' : S.ladderError ? '数据节点异常' : S.ladderProfile ? `最近 ${S.ladderMatches.length} 场天梯对局` : '等待检索';
   }
 
-  async function importLadderDemo(matchId = '') {
+  function ladderMeta(matchId = '') {
     const m = S.ladderMatches.find(x => x.matchId === matchId);
     const p = S.ladderProfile;
-    const meta = m ? {
+    return m ? {
       title: `${p?.nickname || 'FACEIT'} · ${ladderMapName(m.map)}`,
       event: 'FACEIT 天梯',
       map: m.map || '',
       date: ladderDateSec(m.date),
     } : {};
+  }
+
+  async function watchLadderDemo(matchId = '') {
+    if (!matchId) return;
+    try {
+      const res = await window.nexus.watchFaceitDownload(matchId, ladderMeta(matchId));
+      S.ladderWatch = { id: matchId, state: 'watching', dir: res.dir, expiresAt: res.expiresAt };
+      paintLadder();
+      await window.nexus.openExternal(`https://www.faceit.com/en/cs2/room/${matchId}`);
+      toast('已监听浏览器下载', '在 FACEIT 页面点 Watch Demo；下载完成后会自动解压并导入', 'ok');
+    } catch (e) {
+      toast('无法启动下载监听', e.message, 'err');
+    }
+  }
+
+  async function downloadLadderDemo(matchId = '') {
+    if (!matchId) return;
+    if (!S.faceitTokenConfigured) {
+      toast('需要 FACEIT Token', '请先在终端设置中配置 Downloads API Token；或使用 FACEIT 观看自动导入', 'err');
+      navigate('settings');
+      return;
+    }
+    S.ladderJobs[matchId] = { active: true, percent: 0, label: '排队中…' };
+    paintLadder();
+    try {
+      const res = await window.nexus.downloadFaceitDemo(matchId, ladderMeta(matchId));
+      S.demos = await window.nexus.listDemos();
+      delete S.ladderJobs[matchId];
+      if (S.view === 'ladder') render();
+      toast('天梯 Demo 已自动下载', `${res?.file ? '已解压并写入 Demo 中枢' : '已就绪'}`, 'ok');
+    } catch (e) {
+      delete S.ladderJobs[matchId];
+      if (S.view === 'ladder') paintLadder();
+      toast('自动下载失败', e.message, 'err');
+    }
+  }
+
+  async function importLadderDemo(matchId = '') {
+    const meta = ladderMeta(matchId);
     try {
       const res = await window.nexus.importFaceitDemo(matchId, meta);
       if (res?.canceled) return;

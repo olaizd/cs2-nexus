@@ -3,6 +3,7 @@
 # Uses curl_cffi browser impersonation because api.faceit.com rejects plain Node fetch.
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,6 +32,7 @@ HEADERS = {
 }
 API = "https://api.faceit.com"
 WEB = "https://www.faceit.com"
+DOWNLOAD_API = f"{API}/download/v2/demos/download"
 
 
 def emit(obj):
@@ -66,6 +68,34 @@ def get_json(url):
         return r.json()
     except Exception:
         fail("FACEIT 返回了无法解析的数据")
+
+
+def post_json(url, payload, token):
+    headers = {
+        **HEADERS,
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    try:
+        r = requests.post(url, headers=headers, json=payload, impersonate="edge101", timeout=45)
+    except Exception as exc:
+        fail(f"FACEIT Downloads API 连接失败：{exc}")
+    if r.status_code == 200:
+        try:
+            return r.json()
+        except Exception:
+            fail("FACEIT Downloads API 返回了无法解析的数据")
+    detail = ""
+    try:
+        errors = r.json().get("errors") or []
+        if errors and isinstance(errors[0], dict):
+            detail = str(errors[0].get("message") or "")
+    except Exception:
+        pass
+    if r.status_code in (401, 403):
+        suffix = f"：{detail}" if detail else ""
+        fail(f"FACEIT Downloads API 拒绝访问（HTTP {r.status_code}）{suffix}；请检查 Token 是否具有 Downloads API scope。")
+    fail(f"FACEIT Downloads API 请求失败（HTTP {r.status_code}）")
 
 
 def as_int(value, default=0):
@@ -161,6 +191,9 @@ def download(match_id, output):
     match_id = (match_id or "").strip()
     if not match_id:
         fail("缺少 FACEIT 比赛 ID")
+    token = (os.environ.get("FACEIT_ACCESS_TOKEN") or "").strip()
+    if not token:
+        fail("未配置 FACEIT Downloads API Token；请先在终端设置中保存 Token。")
     payload = get_json(f"{API}/match/v2/match/{quote(match_id, safe='')}")
     p = payload.get("payload") if isinstance(payload, dict) else None
     if not isinstance(p, dict):
@@ -168,14 +201,28 @@ def download(match_id, output):
     urls = [u for u in (p.get("demoURLs") or []) if isinstance(u, str) and u.startswith("http")]
     if not urls:
         fail("这场比赛没有可下载的 Demo（FACEIT 可能已清理旧对局）")
-    url = next((u for u in urls if ".zst" in u.lower()), urls[0])
+    resource_url = next((u for u in urls if ".zst" in u.lower()), urls[0])
+    signed = post_json(DOWNLOAD_API, {"resource_url": resource_url}, token)
+    signed_payload = signed.get("payload") if isinstance(signed, dict) else None
+    url = str((signed_payload or {}).get("download_url") or "").strip()
+    if not url.startswith("http"):
+        fail("FACEIT Downloads API 未返回签名下载地址")
     dest = Path(output).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     try:
         if tmp.exists():
             tmp.unlink()
-        r = get(url, stream=True)
+        try:
+            r = requests.get(url, impersonate="edge101", timeout=45, stream=True)
+        except Exception as exc:
+            fail(f"Demo 签名地址下载失败：{exc}")
+        if r.status_code != 200:
+            try:
+                r.close()
+            except Exception:
+                pass
+            fail(f"Demo 签名地址下载失败（HTTP {r.status_code}）")
         total = as_int(r.headers.get("content-length"))
         received = 0
         last_emit = 0.0
@@ -205,7 +252,7 @@ def download(match_id, output):
             tmp.unlink()
         except Exception:
             pass
-        emit({"type": "result", "ok": True, "file": str(dest), "bytes": dest.stat().st_size, "source": url})
+        emit({"type": "result", "ok": True, "file": str(dest), "bytes": dest.stat().st_size, "source": "download-api"})
     except SystemExit:
         raise
     except Exception as exc:

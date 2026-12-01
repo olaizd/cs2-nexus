@@ -47,16 +47,10 @@ copyDir(path.join(ROOT, 'vendor', 'py'), path.join(APP, 'vendor', 'py'), (s) => 
 const DATA = path.join(DIST, 'data');
 copyDir(path.join(ROOT, 'data', 'seed'), path.join(DATA, 'seed'));
 fs.mkdirSync(path.join(DATA, 'app'), { recursive: true });
-const settings = path.join(ROOT, 'data', 'app', 'settings.json');
-if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(DATA, 'app', 'settings.json'));
 
+// Never ship local settings or downloaded demos with the installer.
 fs.mkdirSync(path.join(DATA, 'demos'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'data', 'demos', 'index.json'), path.join(DATA, 'demos', 'index.json'));
-for (const entry of fs.readdirSync(path.join(ROOT, 'data', 'demos'))) {
-  if (entry.toLowerCase().endsWith('.dem')) {
-    fs.copyFileSync(path.join(ROOT, 'data', 'demos', entry), path.join(DATA, 'demos', entry));
-  }
-}
+fs.writeFileSync(path.join(DATA, 'demos', 'index.json'), '[]\n', 'utf8');
 
 fs.writeFileSync(path.join(DIST, '启动说明.txt'), [
   'CS2 NEXUS // 战术终端',
@@ -94,15 +88,16 @@ fs.writeFileSync(path.join(DIST, '启动说明.txt'), [
   '职业哥天梯 Demo',
   '- 左侧导航“天梯 Demo”进入；输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。',
   '- 每场显示 K/D/A、ADR、HS%、ELO 变化、F1/F2 原始比分与对局时间。',
-  '- 点“FACEIT 观看”打开官方房间；在浏览器点 Watch Demo 下载 .dem.zst。',
-  '- 回到本页点“导入 .zst”，选择刚下载的文件，程序自动解压进 Demo 中枢。',
-  '- FACEIT 已将 Demo 下载收紧为私有 API，本程序不内置 Access Token，也不绕过授权。',
+  '- 点“FACEIT 观看”打开官方房间，程序同时监听系统下载目录。',
+  '- 在浏览器点 Watch Demo 下载 .dem.zst；下载完成后自动解压进 Demo 中枢，也可用“导入 .zst”手动选择。',
+  '- 如已申请到 FACEIT Downloads API Token，在“终端设置”保存后可点每场“自动下载”，走官方签名接口。',
+  '- Token 仅本机 DPAPI 加密保存，不写日志、不上传；没有 Token 时监听导入仍可用，不绕过授权。',
   '',
   'Demo 与 CS2',
   '- HLTV Demo 下载不需要人机验证：程序用本地 Python 指纹链路解析页面并直连 R2。',
   '- 需要系统已安装 Python 3.13（PATH 中可找到 python）；依赖已内置，不联网安装。',
   '- HLTV 下载后自动用 WinRAR 解压，复制 .dem 到 CS2 目录并启动 +playdemo。',
-  '- FACEIT 天梯 Demo 走“官方页面下载 + 本地导入”，导入后与 HLTV Demo 共用中枢。',
+  '- FACEIT 天梯 Demo 支持 Token 自动下载，或“官方页面 Watch Demo + 下载目录监听自动导入”，统一进入 Demo 中枢。',
   '- CS2 安装目录可在“终端设置”中重新检测。',
   '',
   '注意',

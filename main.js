@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, session, dialog, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, session, dialog, powerMonitor, safeStorage } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -61,6 +61,8 @@ const state = {
 let demoEventsBound = false;
 let activeDownload = null;
 let activeFaceitDownload = null;
+let faceitTokenEnc = '';
+let faceitWatch = null;
 
 /* ------------------------------------------------------------------ utils */
 const readJson = (p, fallback = null) => {
@@ -158,7 +160,11 @@ function loadState() {
   state.valve = readJson(path.join(SEED, 'ranking-valve.json'), []);
   state.hltv = readJson(path.join(SEED, 'ranking-hltv.json'), []);
   state.hltvOfficial = readJson(path.join(SEED, 'hltv-official-ranking.json'), []);
-  state.settings = { ...state.settings, ...readJson(STORE_FILE, {}) };
+  const stored = readJson(STORE_FILE, {}) || {};
+  if (typeof stored.faceitTokenEnc === 'string') faceitTokenEnc = stored.faceitTokenEnc;
+  delete stored.faceitTokenEnc;
+  delete stored.faceitToken;
+  state.settings = { ...state.settings, ...stored };
   state.lastSync = fs.existsSync(path.join(CACHE, 'matches.json')) ? fs.statSync(path.join(CACHE, 'matches.json')).mtimeMs : fs.statSync(path.join(SEED, 'matches.json')).mtimeMs;
 }
 
@@ -224,6 +230,8 @@ function snapshot() {
     favorite: buildBrief(state.teamsIndex.find(t => t.team_id === state.settings.favoriteTeamId) || state.teamsIndex[0] || {}),
     lastSync: state.lastSync,
     generatedAt: new Date().toISOString(),
+    faceitTokenConfigured: !!faceitTokenEnc,
+    faceitDownloads: app.getPath('downloads'),
     storage: { root: ROOT, data: DATA, demos: DEMOS, cache: CACHE },
   };
 }
@@ -905,13 +913,13 @@ function runHltvPy(args, onEvent, timeoutMs = 180000) {
   });
 }
 
-function runFaceitPy(args, onEvent, timeoutMs = 180000) {
+function runFaceitPy(args, onEvent, timeoutMs = 180000, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
       child = spawn(PYTHON_BIN, [FACEIT_SCRIPT, ...args], {
         windowsHide: true,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', ...extraEnv },
       });
     } catch (e) {
       reject(e);
@@ -978,6 +986,8 @@ async function downloadFaceitDemo(matchId, meta = {}) {
   const id = String(matchId || '').trim();
   if (!id) throw new Error('缺少 FACEIT 比赛 ID');
   if (activeFaceitDownload) throw new Error('已有天梯 Demo 正在下载');
+  const token = readFaceitToken();
+  if (!token) throw new Error('未配置 FACEIT Downloads API Token；可先使用 Watch Demo 自动导入');
   const existing = demoIndex().find(d => d.matchId === id && d.file && fs.existsSync(d.file));
   if (existing) return { status: 'ready', file: existing.file, size: existing.size || fs.statSync(existing.file).size };
   await fsp.mkdir(FACEIT_DEMOS, { recursive: true });
@@ -986,7 +996,7 @@ async function downloadFaceitDemo(matchId, meta = {}) {
   activeFaceitDownload = { id, target };
   const send = (patch) => mainWindow?.webContents.send('faceit:progress', { id, ...patch });
   try {
-    send({ state: 'resolving', percent: 0, label: '解析 FACEIT Demo 直链…' });
+    send({ state: 'resolving', percent: 0, label: '通过 FACEIT Downloads API 解析签名直链…' });
     const res = await runFaceitPy([
       'download',
       '--match-id', id,
@@ -1000,7 +1010,7 @@ async function downloadFaceitDemo(matchId, meta = {}) {
         percent: Number(ev.percent) || 0,
         label: extracting ? '解压 .dem…' : `下载 ${Math.round(Number(ev.percent) || 0)}%`,
       });
-    }, 45 * 60 * 1000);
+    }, 45 * 60 * 1000, { FACEIT_ACCESS_TOKEN: token });
     if (!fs.existsSync(target)) throw new Error('Demo 解压失败：未找到 .dem 文件');
     const size = fs.statSync(target).size;
     if (!size) throw new Error('Demo 文件为空');
@@ -1029,14 +1039,7 @@ async function downloadFaceitDemo(matchId, meta = {}) {
   }
 }
 
-async function importFaceitDemo(matchId = '', meta = {}) {
-  const picked = await dialog.showOpenDialog(mainWindow, {
-    title: '选择 FACEIT Demo 压缩包',
-    properties: ['openFile'],
-    filters: [{ name: 'FACEIT Demo', extensions: ['zst', 'dem'] }],
-  });
-  if (picked.canceled || !picked.filePaths?.length) return { canceled: true };
-  const src = picked.filePaths[0];
+async function importFaceitFile(src, matchId = '', meta = {}) {
   const ext = path.extname(src).toLowerCase();
   await fsp.mkdir(FACEIT_DEMOS, { recursive: true });
   const base = path.basename(src).replace(/\.dem\.zst$/i, '').replace(/\.(zst|dem)$/i, '').replace(/[^\w-]/g, '_').slice(0, 80) || `faceit_${Date.now()}`;
@@ -1073,6 +1076,82 @@ async function importFaceitDemo(matchId = '', meta = {}) {
     try { fs.rmSync(target, { force: true }); } catch {}
     throw e;
   }
+}
+
+async function importFaceitDemo(matchId = '', meta = {}) {
+  const picked = await dialog.showOpenDialog(mainWindow, {
+    title: '选择 FACEIT Demo 压缩包',
+    properties: ['openFile'],
+    filters: [{ name: 'FACEIT Demo', extensions: ['zst', 'dem'] }],
+  });
+  if (picked.canceled || !picked.filePaths?.length) return { canceled: true };
+  return importFaceitFile(picked.filePaths[0], matchId, meta);
+}
+
+function faceitWatchSend(payload) {
+  mainWindow?.webContents.send('faceit:watch', payload);
+}
+
+function stopFaceitWatch(reason = 'stopped') {
+  const w = faceitWatch;
+  if (!w) return false;
+  clearInterval(w.timer);
+  faceitWatch = null;
+  faceitWatchSend({ state: 'stopped', id: w.id, reason });
+  return true;
+}
+
+async function startFaceitWatch(matchId, meta = {}) {
+  const id = String(matchId || '').trim();
+  if (!id) throw new Error('缺少 FACEIT 比赛 ID');
+  const dir = app.getPath('downloads');
+  if (!fs.existsSync(dir)) throw new Error('未找到系统下载目录');
+  stopFaceitWatch('replaced');
+  const seen = new Set(fs.readdirSync(dir));
+  const startedAt = Date.now();
+  const w = {
+    id, meta, dir, seen, startedAt,
+    stable: new Map(),
+    expiresAt: startedAt + 20 * 60 * 1000,
+    busy: false,
+    timer: null,
+  };
+  faceitWatch = w;
+  faceitWatchSend({ state: 'watching', id, dir, expiresAt: w.expiresAt });
+  w.timer = setInterval(async () => {
+    if (faceitWatch !== w || w.busy) return;
+    if (Date.now() > w.expiresAt) { stopFaceitWatch('expired'); return; }
+    let names;
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      if (!/\.(zst|dem)$/i.test(name) || w.seen.has(name)) continue;
+      const full = path.join(dir, name);
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      if (!st.isFile() || st.size < 1024 || st.mtimeMs < w.startedAt - 3000) continue;
+      const prev = w.stable.get(name);
+      if (!prev || prev.size !== st.size || prev.mtimeMs !== st.mtimeMs) {
+        w.stable.set(name, { size: st.size, mtimeMs: st.mtimeMs, count: 1 });
+        continue;
+      }
+      prev.count += 1;
+      if (prev.count < 2) continue;
+      w.busy = true;
+      clearInterval(w.timer);
+      faceitWatchSend({ state: 'importing', id, dir, file: full, name });
+      try {
+        const res = await importFaceitFile(full, id, w.meta);
+        faceitWatchSend({ state: 'done', id, dir, file: full, name, entry: res.entry });
+      } catch (e) {
+        faceitWatchSend({ state: 'error', id, dir, file: full, name, message: e.message || '自动导入失败' });
+      } finally {
+        if (faceitWatch === w) faceitWatch = null;
+      }
+      return;
+    }
+  }, 1200);
+  w.timer.unref?.();
+  return { watching: true, id, dir, expiresAt: w.expiresAt };
 }
 
 async function resolveHltvMatch(match) {
@@ -1395,10 +1474,52 @@ function startAutoSync() {
 }
 
 /* ------------------------------------------------------------------ settings */
+function persistSettings() {
+  const payload = { ...state.settings };
+  if (faceitTokenEnc) payload.faceitTokenEnc = faceitTokenEnc;
+  writeJson(STORE_FILE, payload);
+}
+
 function saveSettings(patch) {
-  state.settings = { ...state.settings, ...patch };
-  writeJson(STORE_FILE, state.settings);
+  const next = { ...(patch || {}) };
+  delete next.faceitToken;
+  delete next.faceitTokenEnc;
+  state.settings = { ...state.settings, ...next };
+  persistSettings();
   return state.settings;
+}
+
+function faceitTokenStatus() {
+  return {
+    configured: !!faceitTokenEnc,
+    encryptionAvailable: safeStorage.isEncryptionAvailable(),
+  };
+}
+
+function readFaceitToken() {
+  if (!faceitTokenEnc) return '';
+  try {
+    return safeStorage.decryptString(Buffer.from(faceitTokenEnc, 'base64')).trim();
+  } catch (e) {
+    console.warn('FACEIT token decrypt failed', e.message);
+    return '';
+  }
+}
+
+function setFaceitToken(token) {
+  const value = String(token || '').trim();
+  if (!value) throw new Error('请粘贴 FACEIT Downloads API Token');
+  if (value.length < 24 || /\s/.test(value)) throw new Error('Token 格式不正确，请粘贴完整的一行 Access Token');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('当前系统不支持安全存储，无法保存 Token');
+  faceitTokenEnc = safeStorage.encryptString(value).toString('base64');
+  persistSettings();
+  return faceitTokenStatus();
+}
+
+function clearFaceitToken() {
+  faceitTokenEnc = '';
+  persistSettings();
+  return faceitTokenStatus();
 }
 
 /* ------------------------------------------------------------------ app */
@@ -1441,6 +1562,11 @@ function registerIpc() {
   ipcMain.handle('faceit:profile', async (_e, nickname) => getFaceitProfile(nickname));
   ipcMain.handle('faceit:download', async (_e, matchId, meta) => downloadFaceitDemo(matchId, meta));
   ipcMain.handle('faceit:import', async (_e, matchId, meta) => importFaceitDemo(matchId, meta));
+  ipcMain.handle('faceit:token:status', async () => faceitTokenStatus());
+  ipcMain.handle('faceit:token:set', async (_e, token) => setFaceitToken(token));
+  ipcMain.handle('faceit:token:clear', async () => clearFaceitToken());
+  ipcMain.handle('faceit:watch', async (_e, matchId, meta) => startFaceitWatch(matchId, meta));
+  ipcMain.handle('faceit:watch:stop', async () => stopFaceitWatch('cancelled'));
   ipcMain.handle('match:get', async (_e, id, force) => getMatchDetail(id, !!force));
   ipcMain.handle('streams:get', async (_e, id, force) => getLiveStreams(id, !!force));
   ipcMain.handle('major:get', async (_e, force) => getMajorData(!!force));
