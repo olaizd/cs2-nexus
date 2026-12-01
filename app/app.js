@@ -179,7 +179,7 @@
 
   function hydrate(snap) {
     S.snapshot = snap;
-    S.appVersion = snap.appVersion || S.appVersion || '1.3.2';
+    S.appVersion = snap.appVersion || S.appVersion || '1.3.3';
     const now = Date.now() / 1000;
     S.matches = (snap.matches || []).map(m =>
       m.status === 'live' && m.planTs && now - m.planTs > 3 * 3600 ? { ...m, status: 'finished' } : m
@@ -1297,7 +1297,7 @@
   /* --------------------------------------------------------------- render: settings */
   function renderSettings() {
     const path = S.snapshot?.storage || {};
-    const ver = S.appVersion || '1.3.2';
+    const ver = S.appVersion || '1.3.3';
     const hasNew = !!S.updateInfo?.hasUpdate;
     const updateLabel = S.updateChecking ? 'CHECKING' : hasNew ? `NEW v${esc(S.updateInfo.latest)}` : S.updateStatus === 'error' ? 'CHECK FAILED' : 'UP TO DATE';
     return `<div class="settings-grid">

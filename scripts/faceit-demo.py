@@ -295,22 +295,39 @@ def fetch_history(user_id):
     return out[:20]
 
 
+def exact_player(nickname):
+    """Resolve an exact FACEIT nickname; never accept a fuzzy/partial match."""
+    payload = get_json(f"{WEB}/api/users/v1/nicknames/{quote(nickname, safe='')}")
+    exact = payload.get("payload") if isinstance(payload, dict) else None
+    if not isinstance(exact, dict) or not exact.get("id"):
+        fail(f"未找到 FACEIT 玩家：{nickname}")
+    resolved = str(exact.get("nickname") or "").strip()
+    if resolved and resolved.casefold() != nickname.casefold():
+        fail(f"FACEIT 昵称匹配异常：请求 {nickname}，返回 {resolved}")
+    return exact, str(exact.get("id"))
+
+
 def profile(nickname):
     nickname = (nickname or "").strip()
     if not nickname:
         fail("请输入 FACEIT 昵称")
     key = data_key()
+    exact, player_id = exact_player(nickname)
     if key:
-        payload = data_get(f"/players?nickname={quote(nickname, safe='')}&game=cs2")
-        p = payload if isinstance(payload, dict) else None
+        loaded = data_get(f"/players/{quote(player_id, safe='')}")
+        p = loaded if isinstance(loaded, dict) else None
+        if not isinstance(p, dict):
+            fail(f"未找到 FACEIT 玩家：{nickname}")
+        resolved = str(p.get("nickname") or "").strip()
+        if resolved and resolved.casefold() != nickname.casefold():
+            fail(f"FACEIT 昵称匹配异常：请求 {nickname}，返回 {resolved}")
+        # Some Data API responses omit games; retain the public exact profile's games.
+        if not isinstance(p.get("games"), dict) and isinstance(exact.get("games"), dict):
+            p = {**p, "games": exact.get("games")}
     else:
-        payload = get_json(f"{WEB}/api/users/v1/nicknames/{quote(nickname, safe='')}")
-        p = payload.get("payload") if isinstance(payload, dict) else None
-    if not isinstance(p, dict) or not (p.get("id") or p.get("player_id")):
-        fail(f"未找到 FACEIT 玩家：{nickname}")
+        p = exact
     games = p.get("games") if isinstance(p.get("games"), dict) else {}
     cs2 = games.get("cs2") if isinstance(games.get("cs2"), dict) else {}
-    player_id = str(p.get("player_id") or p.get("id") or "")
     display_name = str(p.get("nickname") or nickname)
     prof = {
         "id": player_id,

@@ -13,7 +13,7 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
 
-- `CS2-NEXUS-Setup-1.3.2.exe`：约 105 MB，双击运行（内置 Python 3.13，无需另装）。
+- `CS2-NEXUS-Setup-1.3.3.exe`：约 105 MB，双击运行（内置 Python 3.13，无需另装）。
 - 已安装版本会在启动时检查 GitHub Releases；发现新版后由你选择下载、稍后或跳过，不静默安装。
 - 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
 - 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
@@ -97,7 +97,7 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 
 ### 08 · 职业哥天梯 Demo
 
-- 左侧“天梯 Demo”输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。
+- 左侧“天梯 Demo”输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位；昵称按 FACEIT 公开接口精确解析，`donk` 不会误匹配到 `donk666`。
 - 首次使用需在“终端设置 → FACEIT Data API”保存免费 Server-side API Key；FACEIT 已限制匿名历史接口，未配置时页面会直接给出去申请的入口。程序已内置 Python 3.13，不需要系统另装。
 - 页面显示 FACEIT 等级 / ELO、近 20 场胜率、平均 K/D、平均 ADR，以及每场的 K/D/A、ADR、HS%、ELO 变化和 F1/F2 原始比分。
 - 点 **FACEIT 观看** 打开官方对局房间，同时开始监听系统下载目录；浏览器里点 Watch Demo 下载 `.dem.zst` 后，程序检测到稳定文件会自动解压为 `.dem` 并写入 Demo 中枢。
