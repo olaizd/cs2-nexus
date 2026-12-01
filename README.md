@@ -9,6 +9,16 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 项目使用原生 HTML / CSS / JavaScript，没有前端框架依赖；所有排名、赛程、Demo、缓存和作业选择都保存在本地 `data` 目录，不上传云端。
 
+## 下载
+
+Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
+
+- `CS2-NEXUS-Setup-1.0.0.exe`：约 96 MB，双击运行。
+- 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
+- 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
+- 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”；可以点“更多信息 → 仍要运行”。
+- 安装包不包含 `.dem` / `.rar` 示例文件，Demo 在应用内按需下载。
+
 ---
 
 ## 功能
