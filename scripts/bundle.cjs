@@ -38,7 +38,9 @@ for (const f of ['main.js', 'preload.js', 'package.json']) fs.copyFileSync(path.
 copyDir(path.join(ROOT, 'app'), path.join(APP, 'app'));
 copyDir(path.join(ROOT, 'assets'), path.join(APP, 'assets'), (s) => !s.endsWith('make_icon.py'));
 fs.mkdirSync(path.join(APP, 'scripts'), { recursive: true });
-fs.copyFileSync(path.join(ROOT, 'scripts', 'hltv-demo.py'), path.join(APP, 'scripts', 'hltv-demo.py'));
+for (const script of ['hltv-demo.py', 'faceit-demo.py']) {
+  fs.copyFileSync(path.join(ROOT, 'scripts', script), path.join(APP, 'scripts', script));
+}
 copyDir(path.join(ROOT, 'vendor', 'py'), path.join(APP, 'vendor', 'py'), (s) => !s.includes('__pycache__') && !s.endsWith('.pyc'));
 
 // Data next to the exe (portable, writable)
@@ -89,10 +91,18 @@ fs.writeFileSync(path.join(DIST, '启动说明.txt'), [
   '- 结果按已结束比赛自动判定；底部按 1-0 / 0-1 / 2-0 / 0-2 / 1-1 / 1-2 / 2-1 / 3-0 / 3-1 / 3-2 / 2-2 / 2-3 / 1-3 / 0-3 分组。',
   '- 选择和锁定状态保存在 data/app/major-picks.json。',
   '',
+  '职业哥天梯 Demo',
+  '- 左侧导航“天梯 Demo”进入；输入 FACEIT 昵称，读取该选手最近 20 场 CS2 5v5 排位。',
+  '- 每场显示 K/D/A、ADR、HS%、ELO 变化、F1/F2 原始比分与对局时间。',
+  '- 点“FACEIT 观看”打开官方房间；在浏览器点 Watch Demo 下载 .dem.zst。',
+  '- 回到本页点“导入 .zst”，选择刚下载的文件，程序自动解压进 Demo 中枢。',
+  '- FACEIT 已将 Demo 下载收紧为私有 API，本程序不内置 Access Token，也不绕过授权。',
+  '',
   'Demo 与 CS2',
-  '- Demo 下载不需要人机验证：程序用本地 Python 指纹链路解析 HLTV 页面并直连 R2。',
+  '- HLTV Demo 下载不需要人机验证：程序用本地 Python 指纹链路解析页面并直连 R2。',
   '- 需要系统已安装 Python 3.13（PATH 中可找到 python）；依赖已内置，不联网安装。',
-  '- 下载后自动用 WinRAR 解压，复制 .dem 到 CS2 目录并启动 +playdemo。',
+  '- HLTV 下载后自动用 WinRAR 解压，复制 .dem 到 CS2 目录并启动 +playdemo。',
+  '- FACEIT 天梯 Demo 走“官方页面下载 + 本地导入”，导入后与 HLTV Demo 共用中枢。',
   '- CS2 安装目录可在“终端设置”中重新检测。',
   '',
   '注意',

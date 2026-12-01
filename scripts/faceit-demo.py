@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+# FACEIT pro ladder demo bridge for CS2 NEXUS.
+# Uses curl_cffi browser impersonation because api.faceit.com rejects plain Node fetch.
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "vendor" / "py"))
+
+try:
+    from curl_cffi import requests
+    import zstandard as zstd
+except Exception as exc:  # surfaced to the Electron UI
+    print(json.dumps({"type": "error", "message": f"Python 依赖不可用: {exc}"}, ensure_ascii=False), flush=True)
+    raise SystemExit(1)
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0"
+)
+HEADERS = {
+    "User-Agent": UA,
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Origin": "https://www.faceit.com",
+    "Referer": "https://www.faceit.com/",
+}
+API = "https://api.faceit.com"
+WEB = "https://www.faceit.com"
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def fail(message):
+    emit({"type": "error", "message": message})
+    raise SystemExit(1)
+
+
+def get(url, **kwargs):
+    last = None
+    for imp in ("edge101", "safari184", "chrome136"):
+        try:
+            r = requests.get(url, headers=HEADERS, impersonate=imp, timeout=45, **kwargs)
+        except Exception as exc:
+            last = str(exc)
+            continue
+        if r.status_code == 200:
+            return r
+        if r.status_code == 404:
+            fail("未找到该 FACEIT 玩家或比赛")
+        last = f"HTTP {r.status_code}"
+        if r.status_code not in (403, 429, 503):
+            break
+    fail(f"FACEIT 数据节点无响应（{last or 'unknown'}）")
+
+
+def get_json(url):
+    r = get(url)
+    try:
+        return r.json()
+    except Exception:
+        fail("FACEIT 返回了无法解析的数据")
+
+
+def as_int(value, default=0):
+    try:
+        return int(float(value))
+    except Exception:
+        return default
+
+
+def as_float(value, default=0.0):
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def fetch_history(user_id):
+    url = f"{API}/stats/v1/stats/time/users/{quote(str(user_id), safe='')}/games/cs2?page=0&size=20"
+    data = get_json(url)
+    if not isinstance(data, list):
+        return []
+    out = []
+    seen = set()
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        match_id = str(item.get("matchId") or "").strip()
+        if not match_id or match_id in seen:
+            continue
+        seen.add(match_id)
+        win = str(item.get("i10", "")) == "1"
+        loss = str(item.get("i10", "")) == "0"
+        out.append({
+            "matchId": match_id,
+            "date": as_int(item.get("date") or item.get("created_at")) // 1000,
+            "map": str(item.get("i1") or ""),
+            "score": str(item.get("i18") or ""),
+            "result": "win" if win else ("loss" if loss else ""),
+            "team": str(item.get("i5") or "").replace("team_", ""),
+            "kills": as_int(item.get("i6")),
+            "assists": as_int(item.get("i7")),
+            "deaths": as_int(item.get("i8")),
+            "kd": as_float(item.get("c2")),
+            "adr": as_float(item.get("c10")),
+            "hs": as_int(item.get("c4")),
+            "elo": as_int(item.get("elo")),
+            "eloDelta": as_int(item.get("elo_delta")),
+            "region": str(item.get("i0") or ""),
+            "status": str(item.get("status") or ""),
+        })
+    out.sort(key=lambda x: x.get("date") or 0, reverse=True)
+    return out[:20]
+
+
+def profile(nickname):
+    nickname = (nickname or "").strip()
+    if not nickname:
+        fail("请输入 FACEIT 昵称")
+    payload = get_json(f"{WEB}/api/users/v1/nicknames/{quote(nickname, safe='')}")
+    p = payload.get("payload") if isinstance(payload, dict) else None
+    if not isinstance(p, dict) or not p.get("id"):
+        fail(f"未找到 FACEIT 玩家：{nickname}")
+    games = p.get("games") if isinstance(p.get("games"), dict) else {}
+    cs2 = games.get("cs2") if isinstance(games.get("cs2"), dict) else {}
+    prof = {
+        "id": str(p.get("id") or ""),
+        "nickname": str(p.get("nickname") or nickname),
+        "avatar": str(p.get("avatar") or ""),
+        "country": str(p.get("country") or "").lower(),
+        "elo": as_int(cs2.get("faceit_elo")),
+        "level": as_int(cs2.get("skill_level")),
+        "region": str(cs2.get("region") or ""),
+        "steamId": str(cs2.get("game_id") or ""),
+        "steamName": str(cs2.get("game_name") or ""),
+        "profileUrl": f"{WEB}/en/players/{quote(str(p.get('nickname') or nickname), safe='')}",
+    }
+    matches = fetch_history(prof["id"])
+    wins = sum(1 for m in matches if m.get("result") == "win")
+    losses = sum(1 for m in matches if m.get("result") == "loss")
+    kd_values = [m["kd"] for m in matches if m.get("kd")]
+    adr_values = [m["adr"] for m in matches if m.get("adr")]
+    stats = {
+        "matches": len(matches),
+        "wins": wins,
+        "losses": losses,
+        "avgKd": round(sum(kd_values) / len(kd_values), 2) if kd_values else 0,
+        "avgAdr": round(sum(adr_values) / len(adr_values), 1) if adr_values else 0,
+    }
+    emit({"type": "result", "ok": True, "profile": prof, "stats": stats, "matches": matches})
+
+
+def download(match_id, output):
+    match_id = (match_id or "").strip()
+    if not match_id:
+        fail("缺少 FACEIT 比赛 ID")
+    payload = get_json(f"{API}/match/v2/match/{quote(match_id, safe='')}")
+    p = payload.get("payload") if isinstance(payload, dict) else None
+    if not isinstance(p, dict):
+        fail("FACEIT 比赛详情为空")
+    urls = [u for u in (p.get("demoURLs") or []) if isinstance(u, str) and u.startswith("http")]
+    if not urls:
+        fail("这场比赛没有可下载的 Demo（FACEIT 可能已清理旧对局）")
+    url = next((u for u in urls if ".zst" in u.lower()), urls[0])
+    dest = Path(output).resolve()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        if tmp.exists():
+            tmp.unlink()
+        r = get(url, stream=True)
+        total = as_int(r.headers.get("content-length"))
+        received = 0
+        last_emit = 0.0
+        emit({"type": "progress", "phase": "download", "received": 0, "total": total, "percent": 0})
+        try:
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_content(chunk_size=262144):
+                    if not chunk:
+                        continue
+                    fh.write(chunk)
+                    received += len(chunk)
+                    now = time.time()
+                    if now - last_emit >= 0.35:
+                        last_emit = now
+                        pct = round(received / total * 100, 1) if total else 0
+                        emit({"type": "progress", "phase": "download", "received": received, "total": total, "percent": pct})
+        finally:
+            try:
+                r.close()
+            except Exception:
+                pass
+        emit({"type": "progress", "phase": "extract", "received": received, "total": total, "percent": 100})
+        with open(tmp, "rb") as src, open(dest, "wb") as dst:
+            dctx = zstd.ZstdDecompressor()
+            dctx.copy_stream(src, dst)
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+        emit({"type": "result", "ok": True, "file": str(dest), "bytes": dest.stat().st_size, "source": url})
+    except SystemExit:
+        raise
+    except Exception as exc:
+        for f in (tmp, dest):
+            try:
+                if f.exists():
+                    f.unlink()
+            except Exception:
+                pass
+        fail(f"Demo 下载/解压失败：{exc}")
+
+
+def decompress(input_path, output_path):
+    src = Path(input_path).resolve()
+    dest = Path(output_path).resolve()
+    if not src.exists():
+        fail("找不到选择的 Demo 压缩包")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(src, "rb") as fh, open(dest, "wb") as out:
+            dctx = zstd.ZstdDecompressor()
+            dctx.copy_stream(fh, out)
+        emit({"type": "result", "ok": True, "file": str(dest), "bytes": dest.stat().st_size})
+    except Exception as exc:
+        try:
+            if dest.exists():
+                dest.unlink()
+        except Exception:
+            pass
+        fail(f"Demo 解压失败：{exc}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="action", required=True)
+    p_profile = sub.add_parser("profile")
+    p_profile.add_argument("--nickname", required=True)
+    p_download = sub.add_parser("download")
+    p_download.add_argument("--match-id", required=True)
+    p_download.add_argument("--output", required=True)
+    p_decompress = sub.add_parser("decompress")
+    p_decompress.add_argument("--input", required=True)
+    p_decompress.add_argument("--output", required=True)
+    args = parser.parse_args()
+    if args.action == "profile":
+        profile(args.nickname)
+    elif args.action == "download":
+        download(args.match_id, args.output)
+    elif args.action == "decompress":
+        decompress(args.input, args.output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as exc:
+        emit({"type": "error", "message": f"FACEIT 链路异常：{exc}"})
+        raise SystemExit(1)

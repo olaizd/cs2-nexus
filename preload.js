@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('nexus', {
   getTeam: (id, force) => invoke('team:get', id, force),
   getPlayer: (id, force) => invoke('player:get', id, force),
   searchPlayers: (query, page, limit) => invoke('players:search', query, page, limit),
+  faceitProfile: (nickname) => invoke('faceit:profile', nickname),
+  downloadFaceitDemo: (matchId, meta) => invoke('faceit:download', matchId, meta),
+  importFaceitDemo: (matchId, meta) => invoke('faceit:import', matchId, meta),
   getMatch: (id, force) => invoke('match:get', id, force),
   getStreams: (id, force) => invoke('streams:get', id, force),
   getMajor: (force) => invoke('major:get', force),
@@ -33,5 +36,6 @@ contextBridge.exposeInMainWorld('nexus', {
   onDataUpdate: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('data:update', fn); return () => ipcRenderer.removeListener('data:update', fn); },
   onAuto: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('data:auto', fn); return () => ipcRenderer.removeListener('data:auto', fn); },
   onDemoProgress: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('demo:progress', fn); return () => ipcRenderer.removeListener('demo:progress', fn); },
+  onFaceitProgress: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('faceit:progress', fn); return () => ipcRenderer.removeListener('faceit:progress', fn); },
   onWinState: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('win:state', fn); return () => ipcRenderer.removeListener('win:state', fn); },
 });

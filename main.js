@@ -24,6 +24,8 @@ const MAJOR_EVENT_END = Date.parse('2026-12-13T23:59:59+08:00') / 1000;
 const MAJOR_STAGE_ORDER = ['stage1', 'stage2', 'stage3', 'final'];
 const EDGE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0';
 const HLTV_SCRIPT = path.join(APP_DIR, 'scripts', 'hltv-demo.py');
+const FACEIT_SCRIPT = path.join(APP_DIR, 'scripts', 'faceit-demo.py');
+const FACEIT_DEMOS = path.join(DEMOS, 'faceit');
 const PYTHON_BIN = process.env.CS2_NEXUS_PYTHON || 'python';
 const API = 'https://esports-data.5eplaycdn.com';
 const APP_API = 'https://app.5eplay.com';
@@ -58,6 +60,7 @@ const state = {
 };
 let demoEventsBound = false;
 let activeDownload = null;
+let activeFaceitDownload = null;
 
 /* ------------------------------------------------------------------ utils */
 const readJson = (p, fallback = null) => {
@@ -902,6 +905,176 @@ function runHltvPy(args, onEvent, timeoutMs = 180000) {
   });
 }
 
+function runFaceitPy(args, onEvent, timeoutMs = 180000) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(PYTHON_BIN, [FACEIT_SCRIPT, ...args], {
+        windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    let result = null;
+    let lastError = '';
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err); else resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish(new Error('FACEIT Demo 链路超时'));
+    }, timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      let at;
+      while ((at = stdout.indexOf('\n')) >= 0) {
+        const line = stdout.slice(0, at).trim();
+        stdout = stdout.slice(at + 1);
+        if (!line.startsWith('{')) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.type === 'progress') onEvent?.(msg);
+        else if (msg.type === 'result') result = msg;
+        else if (msg.type === 'error') lastError = msg.message || '';
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      if (stderr.length > 6000) stderr = stderr.slice(-6000);
+    });
+    child.on('error', (e) => {
+      const hint = e.code === 'ENOENT'
+        ? '未找到 Python 运行环境，请安装 Python 3.13 或把 python 加入 PATH'
+        : e.message;
+      finish(new Error(hint));
+    });
+    child.on('close', (code) => {
+      if (code === 0 && result?.ok) return finish();
+      const tail = stderr.trim().split('\n').filter(Boolean).pop() || '';
+      finish(new Error(lastError || tail || `FACEIT Demo 链路异常 (Python ${code})`));
+    });
+  });
+}
+
+async function getFaceitProfile(nickname) {
+  const nick = String(nickname || '').trim();
+  if (!nick) throw new Error('请输入 FACEIT 昵称');
+  const res = await runFaceitPy(['profile', '--nickname', nick], null, 120000);
+  if (!res?.profile?.id) throw new Error('FACEIT 玩家数据为空');
+  return res;
+}
+
+async function downloadFaceitDemo(matchId, meta = {}) {
+  const id = String(matchId || '').trim();
+  if (!id) throw new Error('缺少 FACEIT 比赛 ID');
+  if (activeFaceitDownload) throw new Error('已有天梯 Demo 正在下载');
+  const existing = demoIndex().find(d => d.matchId === id && d.file && fs.existsSync(d.file));
+  if (existing) return { status: 'ready', file: existing.file, size: existing.size || fs.statSync(existing.file).size };
+  await fsp.mkdir(FACEIT_DEMOS, { recursive: true });
+  const safe = id.replace(/[^\w-]/g, '_');
+  const target = path.join(FACEIT_DEMOS, `${safe}.dem`);
+  activeFaceitDownload = { id, target };
+  const send = (patch) => mainWindow?.webContents.send('faceit:progress', { id, ...patch });
+  try {
+    send({ state: 'resolving', percent: 0, label: '解析 FACEIT Demo 直链…' });
+    const res = await runFaceitPy([
+      'download',
+      '--match-id', id,
+      '--output', target,
+    ], (ev) => {
+      const extracting = ev.phase === 'extract';
+      send({
+        state: extracting ? 'extracting' : 'progressing',
+        received: Number(ev.received) || 0,
+        total: Number(ev.total) || 0,
+        percent: Number(ev.percent) || 0,
+        label: extracting ? '解压 .dem…' : `下载 ${Math.round(Number(ev.percent) || 0)}%`,
+      });
+    }, 45 * 60 * 1000);
+    if (!fs.existsSync(target)) throw new Error('Demo 解压失败：未找到 .dem 文件');
+    const size = fs.statSync(target).size;
+    if (!size) throw new Error('Demo 文件为空');
+    const idx = demoIndex().filter(d => d.matchId !== id);
+    idx.unshift({
+      matchId: id,
+      file: target,
+      size,
+      teams: meta.teams || [],
+      title: meta.title || '',
+      event: meta.event || 'FACEIT 天梯',
+      map: meta.map || '',
+      date: Number(meta.date) || Math.floor(Date.now() / 1000),
+      source: 'faceit',
+      createdAt: new Date().toISOString(),
+    });
+    saveDemoIndex(idx);
+    return { status: 'ready', file: target, size, source: res?.source || '' };
+  } catch (e) {
+    for (const f of [target, target + '.part']) {
+      try { fs.rmSync(f, { force: true }); } catch {}
+    }
+    throw e;
+  } finally {
+    activeFaceitDownload = null;
+  }
+}
+
+async function importFaceitDemo(matchId = '', meta = {}) {
+  const picked = await dialog.showOpenDialog(mainWindow, {
+    title: '选择 FACEIT Demo 压缩包',
+    properties: ['openFile'],
+    filters: [{ name: 'FACEIT Demo', extensions: ['zst', 'dem'] }],
+  });
+  if (picked.canceled || !picked.filePaths?.length) return { canceled: true };
+  const src = picked.filePaths[0];
+  const ext = path.extname(src).toLowerCase();
+  await fsp.mkdir(FACEIT_DEMOS, { recursive: true });
+  const base = path.basename(src).replace(/\.dem\.zst$/i, '').replace(/\.(zst|dem)$/i, '').replace(/[^\w-]/g, '_').slice(0, 80) || `faceit_${Date.now()}`;
+  let target = path.join(FACEIT_DEMOS, `${base}.dem`);
+  if (fs.existsSync(target)) target = path.join(FACEIT_DEMOS, `${base}_${Date.now()}.dem`);
+  try {
+    if (ext === '.dem') {
+      await fsp.copyFile(src, target);
+    } else if (ext === '.zst') {
+      await runFaceitPy(['decompress', '--input', src, '--output', target], null, 10 * 60 * 1000);
+    } else {
+      throw new Error('请选择 .dem.zst 或 .dem 文件');
+    }
+    if (!fs.existsSync(target)) throw new Error('导入失败：未生成 .dem 文件');
+    const size = fs.statSync(target).size;
+    if (!size) throw new Error('导入失败：Demo 文件为空');
+    const id = matchId || `import-${Date.now()}`;
+    const idx = demoIndex().filter(d => d.matchId !== id);
+    idx.unshift({
+      matchId: id,
+      file: target,
+      size,
+      teams: meta.teams || [],
+      title: meta.title || base,
+      event: meta.event || 'FACEIT 天梯',
+      map: meta.map || '',
+      date: Number(meta.date) || Math.floor(Date.now() / 1000),
+      source: 'faceit',
+      createdAt: new Date().toISOString(),
+    });
+    saveDemoIndex(idx);
+    return { canceled: false, entry: idx[0] };
+  } catch (e) {
+    try { fs.rmSync(target, { force: true }); } catch {}
+    throw e;
+  }
+}
+
 async function resolveHltvMatch(match) {
   const cached = readJson(DEMO_LINKS, {}) || {};
   if (cached[match.id]?.demoPage) return cached[match.id];
@@ -1265,6 +1438,9 @@ function registerIpc() {
   ipcMain.handle('team:get', async (_e, id, force) => getTeamDetail(id, !!force));
   ipcMain.handle('player:get', async (_e, id, force) => getPlayerDetail(id, !!force));
   ipcMain.handle('players:search', async (_e, query, page, limit) => searchPlayers(query, page, limit));
+  ipcMain.handle('faceit:profile', async (_e, nickname) => getFaceitProfile(nickname));
+  ipcMain.handle('faceit:download', async (_e, matchId, meta) => downloadFaceitDemo(matchId, meta));
+  ipcMain.handle('faceit:import', async (_e, matchId, meta) => importFaceitDemo(matchId, meta));
   ipcMain.handle('match:get', async (_e, id, force) => getMatchDetail(id, !!force));
   ipcMain.handle('streams:get', async (_e, id, force) => getLiveStreams(id, !!force));
   ipcMain.handle('major:get', async (_e, force) => getMajorData(!!force));
@@ -1311,6 +1487,7 @@ function configureStreamImages() {
 app.whenReady().then(() => {
   fs.mkdirSync(CACHE, { recursive: true });
   fs.mkdirSync(DEMOS, { recursive: true });
+  fs.mkdirSync(FACEIT_DEMOS, { recursive: true });
   fs.mkdirSync(APP_DATA, { recursive: true });
   configureStreamImages();
   registerIpc();

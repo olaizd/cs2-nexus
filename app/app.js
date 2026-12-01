@@ -62,6 +62,7 @@
     ranking: '<path d="M5 20V10M12 20V4M19 20v-7"/><path d="M3 20h18"/>',
     teams: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.4-4 2.4-6 5.5-6s5.1 2 5.5 6"/><circle cx="17" cy="9" r="2.6"/><path d="M15 14.2c2.8-.4 4.8 1.5 5.2 5.1"/>',
     player: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21c.5-5 3.3-7.5 7.5-7.5s7 2.5 7.5 7.5"/><path d="M6.5 4.5L4 2M17.5 4.5L20 2"/>',
+    ladder: '<path d="M6 3v18M18 3v18M6 7h12M6 12h12M6 17h12"/><path d="M9 5l2-2M13 9l2-2M9 14l2-2M13 19l2-2"/>',
     demo: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-2.4 2.4-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.6v.2h-3.4v-.2a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1L5.6 17l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.6-1H4v-3.4h.4a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9L5.6 7.6 8 5.2l.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.6V4h3.4v.2a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1 2.4 2.4-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.6 1h.2v3.4H20a1.7 1.7 0 00-1.6 1z"/>',
     search: '<circle cx="11" cy="11" r="6.2"/><path d="M16 16l4.2 4.2"/>',
@@ -110,6 +111,8 @@
     teamQuery: '', teamSort: 'valve', teamLimit: 60,
     playerQuery: '', playerResults: [], playerTotal: 0, playerGlobalTotal: 0, playerPage: 1, playerPages: 1,
     playerLoading: false, playerError: '', playerLoaded: false, playerRequestId: 0, playerTimer: 0,
+    ladderQuery: '', ladderProfile: null, ladderStats: null, ladderMatches: [], ladderLoading: false,
+    ladderError: '', ladderLoaded: false, ladderRequestId: 0, ladderJobs: {},
     demoJobs: {},
     major: null, majorPicks: {}, majorStage: 'stage1', majorSlot: null, majorLoading: false, majorError: '',
     modal: null,
@@ -124,6 +127,7 @@
     { id: 'rankings', label: '世界排名', en: 'RANKINGS', icon: 'ranking', eyebrow: 'GLOBAL LADDER', title: '世界排名' },
     { id: 'teams', label: '战队档案', en: 'TEAMS', icon: 'teams', eyebrow: 'TEAM DOSSIER', title: '战队档案' },
     { id: 'players', label: '选手档案', en: 'PLAYERS', icon: 'player', eyebrow: 'PLAYER DATABASE', title: '选手档案' },
+    { id: 'ladder', label: '天梯 Demo', en: 'LADDER', icon: 'ladder', eyebrow: 'PRO LADDER REPLAYS', title: '职业哥天梯 Demo' },
     { id: 'major', label: 'Major 作业', en: 'PICKEM', icon: 'trophy', eyebrow: 'MAJOR PICKEM', title: 'Major 作业' },
     { id: 'demos', label: 'Demo 中枢', en: 'DEMO HUB', icon: 'demo', eyebrow: 'REPLAY VAULT', title: 'Demo 中枢' },
   ];
@@ -285,6 +289,7 @@
     else if (S.view === 'rankings') v.innerHTML = renderRankings();
     else if (S.view === 'teams') v.innerHTML = renderTeams();
     else if (S.view === 'players') v.innerHTML = renderPlayers();
+    else if (S.view === 'ladder') v.innerHTML = renderLadder();
     else if (S.view === 'major') v.innerHTML = renderMajor();
     else if (S.view === 'demos') v.innerHTML = renderDemos();
     else if (S.view === 'settings') v.innerHTML = renderSettings();
@@ -412,6 +417,37 @@
       const card = e.target.closest('[data-player]');
       if (card) { e.stopPropagation(); openPlayer(card.dataset.player); }
     });
+    const ladderSearch = $('#ladderSearch');
+    if (ladderSearch) {
+      ladderSearch.addEventListener('input', () => { S.ladderQuery = ladderSearch.value; });
+      ladderSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); loadLadder(ladderSearch.value); }
+        else if (e.key === 'Escape') {
+          e.preventDefault();
+          ladderSearch.value = '';
+          S.ladderQuery = '';
+          clearLadder();
+        }
+      });
+    }
+    v.querySelectorAll('[data-ladder-search]').forEach(b => b.addEventListener('click', () => {
+      const input = $('#ladderSearch');
+      loadLadder(input ? input.value : S.ladderQuery);
+    }));
+    v.querySelectorAll('[data-ladder-example]').forEach(b => b.addEventListener('click', () => {
+      const input = $('#ladderSearch');
+      if (input) input.value = b.dataset.ladderExample;
+      S.ladderQuery = b.dataset.ladderExample;
+      loadLadder(b.dataset.ladderExample);
+    }));
+    v.querySelectorAll('[data-ladder-clear]').forEach(b => b.addEventListener('click', () => {
+      const input = $('#ladderSearch');
+      if (input) { input.value = ''; input.focus(); }
+      S.ladderQuery = '';
+      clearLadder();
+    }));
+    v.querySelectorAll('[data-ladder-refresh]').forEach(b => b.addEventListener('click', () => loadLadder(S.ladderQuery, true)));
+    v.querySelectorAll('[data-ladder-import]').forEach(b => b.addEventListener('click', () => importLadderDemo(b.dataset.ladderImport || '')));
   }
 
   async function setFavorite(id) {
@@ -814,7 +850,7 @@
     const m = S.matches.find(x => x.id === d.matchId);
     const job = S.demoJobs[d.matchId]?.active ? S.demoJobs[d.matchId] : null;
     const ready = d.file && d.size;
-    const title = (d.teams || []).join(' vs ') || (m ? `${m.team1?.name || ''} vs ${m.team2?.name || ''}` : d.matchId);
+    const title = d.title || (d.teams || []).join(' vs ') || (m ? `${m.team1?.name || ''} vs ${m.team2?.name || ''}` : d.matchId);
     return `<div class="demo-card">
       <div class="ic">${icon('demo')}</div>
       <div class="t"><b>${esc(title)}</b><span>${esc(d.event || m?.event || '')} · ${esc(m ? fmtFull(m.planTs) : '')} · ${esc(d.matchId)}</span>${job ? `<div class="progress"><i style="width:${job.percent || 0}%"></i></div><div class="progress-label"><span>${esc(job.label || '下载中')}</span><span>${Math.round(job.percent || 0)}%</span></div>` : ''}</div>
@@ -1149,9 +1185,9 @@
         <div class="set-row"><div class="si"><b>Demo 仓库</b><span>${esc(path.demos || '')}</span></div><button class="btn small ghost" data-open-folder="demos">${icon('folder')} 打开</button></div>
         <div class="set-row"><div class="si"><b>缓存目录</b><span>${esc(path.cache || '')}</span></div><span class="pill">F DRIVE ONLY</span></div>
       </div></div>
-      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.0.0</span></div><div class="panel-body">
-        <div class="source-box" style="border:0;padding:0;background:transparent"><div class="label">CS2 NEXUS / TACTICAL TERMINAL</div><p>面向 CS2 赛事观察者的本地桌面终端。整合 V社与 HLTV 双排名、5E 赛程与战队档案、赛前胜率推演、HLTV Demo 下载与 CS2 回放链路。所有数据、缓存与 Demo 均保存在 F 盘，不写入 C 盘。</p></div>
-        <div class="tag-line" style="margin-top:12px"><span class="pill">Electron 38</span><span class="pill">NODE 24</span><span class="pill">5E DATA</span><span class="pill">HLTV BRIDGE</span></div>
+      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.2.0</span></div><div class="panel-body">
+        <div class="source-box" style="border:0;padding:0;background:transparent"><div class="label">CS2 NEXUS / TACTICAL TERMINAL</div><p>面向 CS2 赛事观察者的本地桌面终端。整合 V社与 HLTV 双排名、5E 赛程与战队档案、选手数据库、FACEIT 职业哥天梯索引、赛前胜率推演、HLTV Demo 下载与 CS2 回放链路。所有数据、缓存与 Demo 均保存在 F 盘，不写入 C 盘。</p></div>
+        <div class="tag-line" style="margin-top:12px"><span class="pill">Electron 38</span><span class="pill">NODE 24</span><span class="pill">5E DATA</span><span class="pill">FACEIT LADDER</span><span class="pill">HLTV BRIDGE</span></div>
         <div style="margin-top:14px;display:flex;gap:7px"><button class="btn small" data-open-folder="data">${icon('database')} 数据目录</button><button class="btn small ghost" data-open-url="https://www.hltv.org/ranking/teams">${icon('external')} HLTV 排名</button></div>
       </div></div>
     </div>`;
@@ -1265,6 +1301,180 @@
       }).join('')}</div>
       ${more ? `<div class="pd-more"><button class="btn small ghost" data-player-more>加载更多 <span>${fmtNum(S.playerTotal - S.playerResults.length)} REMAIN</span></button></div>` : ''}
       ${S.playerLoading ? `<div class="pd-loading">正在检索下一页…</div>` : ''}`;
+  }
+
+  /* --------------------------------------------------------------- render: faceit ladder */
+  const LADDER_MAPS = {
+    de_ancient: 'Ancient', de_anubis: 'Anubis', de_cache: 'Cache', de_dust2: 'Dust2',
+    de_inferno: 'Inferno', de_mirage: 'Mirage', de_nuke: 'Nuke', de_overpass: 'Overpass',
+    de_train: 'Train', de_vertigo: 'Vertigo',
+  };
+  const ladderMapName = (map) => LADDER_MAPS[String(map || '').toLowerCase()] || String(map || '未知地图').replace(/^de_/, '').replace(/^\w/, c => c.toUpperCase());
+  const ladderDateSec = (ts) => { const n = num(ts); return n > 1e12 ? Math.floor(n / 1000) : n; };
+
+  async function loadLadder(nickname, force = false) {
+    const nick = String(nickname || '').trim();
+    S.ladderQuery = nick;
+    if (!nick) {
+      S.ladderError = '请输入 FACEIT 昵称';
+      if (S.view === 'ladder') render();
+      return;
+    }
+    const rid = ++S.ladderRequestId;
+    S.ladderLoading = true;
+    S.ladderError = '';
+    S.ladderProfile = null;
+    S.ladderStats = null;
+    S.ladderMatches = [];
+    S.ladderLoaded = false;
+    if (S.view === 'ladder') render();
+    try {
+      const res = await window.nexus.faceitProfile(nick);
+      if (rid !== S.ladderRequestId) return;
+      S.ladderProfile = res.profile;
+      S.ladderStats = res.stats || null;
+      S.ladderMatches = Array.isArray(res.matches) ? res.matches : [];
+      S.ladderLoaded = true;
+    } catch (e) {
+      if (rid !== S.ladderRequestId) return;
+      S.ladderError = e.message || 'FACEIT 数据节点无响应';
+    } finally {
+      if (rid === S.ladderRequestId) {
+        S.ladderLoading = false;
+        if (S.view === 'ladder') render();
+      }
+    }
+  }
+
+  function clearLadder() {
+    S.ladderRequestId += 1;
+    S.ladderQuery = '';
+    S.ladderProfile = null;
+    S.ladderStats = null;
+    S.ladderMatches = [];
+    S.ladderLoading = false;
+    S.ladderError = '';
+    S.ladderLoaded = false;
+    S.ladderJobs = {};
+    if (S.view === 'ladder') render();
+  }
+
+  function ladderWinRate(stats) {
+    if (!stats) return 0;
+    const total = num(stats.wins) + num(stats.losses);
+    return total ? Math.round(num(stats.wins) / total * 100) : 0;
+  }
+
+  function renderLadder() {
+    const p = S.ladderProfile;
+    const st = S.ladderStats;
+    const matches = S.ladderMatches || [];
+    const status = S.ladderLoading ? '正在接入 FACEIT 职业哥节点…' : S.ladderError ? '数据节点异常' : p ? `最近 ${matches.length} 场天梯对局` : '等待检索';
+    const quick = ['ZywOo', 'donk', 'm0NESY', 'NiKo', 's1mple'];
+    return `<div class="player-directory ladder-directory">
+      <div class="pd-hero ladder-hero">
+        <div class="pd-hero-main">
+          <div class="eyebrow">FACEIT PRO LADDER / REPLAY NODE</div>
+          <h1 class="pd-title">职业哥天梯 Demo</h1>
+          <p class="pd-desc">搜索职业选手的 FACEIT 昵称，读取最近 20 场 CS2 5v5 排位与 K/D、ADR、ELO。FACEIT 已收紧 Demo 下载：点「FACEIT 观看」在对局页点 Watch Demo，再用「导入 .zst」解压进本地 Demo 中枢。</p>
+          <div class="pd-search ladder-searchbox">
+            ${icon('search')}
+            <input id="ladderSearch" value="${esc(S.ladderQuery)}" placeholder="输入 FACEIT 昵称，例如 ZywOo / donk / m0NESY" autocomplete="off" spellcheck="false" />
+            <button class="pd-clear" data-ladder-clear title="清空">${icon('close')}</button>
+            <button class="btn small primary ladder-go" data-ladder-search>${icon('bolt')} 检索</button>
+          </div>
+          <div class="pd-quick"><span>职业哥快捷检索</span>${quick.map(n => `<button data-ladder-example="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+        </div>
+        <div class="pd-stats">
+          <div class="pd-stat"><div class="k">FACEIT ELO</div><div class="v">${p ? fmtNum(p.elo) : '—'}</div><div class="s">${p ? `LVL ${p.level || '—'} · ${esc(String(p.region || 'GLOBAL'))}` : '等待检索'}</div></div>
+          <div class="pd-stat"><div class="k">WIN RATE</div><div class="v">${p ? `${ladderWinRate(st)}<small>%</small>` : '—'}</div><div class="s">${p ? `${num(st?.wins)} 胜 · ${num(st?.losses)} 负` : '最近 20 场'}</div></div>
+          <div class="pd-stat"><div class="k">AVG K/D</div><div class="v">${p ? num(st?.avgKd).toFixed(2) : '—'}</div><div class="s">${p ? `AVG ADR ${num(st?.avgAdr).toFixed(1)}` : 'F1 / F2 天梯对局'}</div></div>
+          <div class="pd-stat"><div class="k">DATA SOURCE</div><div class="v pd-stat-name">FACEIT</div><div class="s">PRO LADDER / LIVE</div></div>
+        </div>
+      </div>
+      <div class="pd-body">
+        <div class="pd-toolbar"><div class="pd-toolbar-left"><span class="tag">LADDER MATCHES</span><span id="ladderStatus">${esc(status)}</span></div><div class="pd-toolbar-right"><button class="btn small ghost" data-ladder-import>${icon('download')} 导入 .zst</button><button class="btn small ghost" data-open-folder="demos">${icon('folder')} Demo 目录</button><button class="btn small ghost" data-ladder-refresh>${icon('refresh')} 刷新</button></div></div>
+        ${p ? ladderProfileHtml(p, st) : ''}
+        <div id="ladderMatches">${ladderMatchesHtml()}</div>
+      </div>
+    </div>`;
+  }
+
+  function ladderProfileHtml(p, st) {
+    return `<div class="ladder-profile">
+      <div class="ladder-avatar">${p.avatar ? `<img src="${esc(p.avatar)}" alt="" loading="lazy" onerror="this.style.display='none'" />` : icon('player')}</div>
+      <div class="ladder-identity">
+        <div class="ladder-name">${esc(p.nickname)} <span class="pill amber">LVL ${esc(p.level || '—')}</span>${p.country ? `<img class="ladder-flag" src="https://flagcdn.com/w40/${esc(p.country)}.png" alt="${esc(p.country)}" loading="lazy" onerror="this.style.display='none'" />` : ''}</div>
+        <div class="ladder-sub">${esc(String(p.region || 'GLOBAL'))} · ${fmtNum(p.elo)} ELO${p.steamName ? ` · STEAM ${esc(p.steamName)}` : ''}</div>
+      </div>
+      <div class="ladder-pstats">
+        <div><b>${fmtNum(st?.matches)}</b><span>场次</span></div>
+        <div><b>${ladderWinRate(st)}%</b><span>胜率</span></div>
+        <div><b>${num(st?.avgKd).toFixed(2)}</b><span>K/D</span></div>
+        <div><b>${num(st?.avgAdr).toFixed(1)}</b><span>ADR</span></div>
+      </div>
+      <button class="btn small ghost" data-open-url="${esc(p.profileUrl || '')}">${icon('external')} FACEIT 档案</button>
+    </div>`;
+  }
+
+  function ladderMatchesHtml() {
+    if (S.ladderLoading) {
+      return `<div class="ladder-list">${Array.from({ length: 6 }).map(() => `<div class="ladder-row ladder-skeleton"><span class="skeleton" style="width:44px;height:22px"></span><div style="flex:1"><div class="skeleton" style="height:11px;width:38%;margin-bottom:7px"></div><div class="skeleton" style="height:8px;width:26%"></div></div><span class="skeleton" style="width:75px;height:24px"></span></div>`).join('')}</div>`;
+    }
+    if (S.ladderError) {
+      return `<div class="pd-empty">${icon('alert')}<b>FACEIT 数据节点无响应</b><span>${esc(S.ladderError)}</span><button class="btn small" data-ladder-refresh>${icon('refresh')} 重新检索</button></div>`;
+    }
+    if (!S.ladderProfile) {
+      return `<div class="pd-empty ladder-empty">${icon('ladder')}<b>检索职业哥的天梯对局</b><span>输入 FACEIT 昵称后回车，或点上方热门选手；这里会列出最近 20 场排位与可下载 Demo。</span><div class="ladder-empty-tags"><span class="pill">.dem.zst → .dem</span><span class="pill">自动解压</span><span class="pill">本地 Demo 中枢</span></div></div>`;
+    }
+    if (!S.ladderMatches.length) {
+      return `<div class="pd-empty">${icon('demo')}<b>最近没有可用的 CS2 天梯对局</b><span>该选手可能久未打 FACEIT，或历史记录暂未同步。</span></div>`;
+    }
+    return `<div class="ladder-list">${S.ladderMatches.map(m => {
+      const id = m.matchId;
+      const local = S.demos.find(d => d.matchId === id && d.file);
+      const date = ladderDateSec(m.date);
+      const score = m.score ? String(m.score).replace(/\s*\/\s*/, ' : ') : '—';
+      const result = m.result === 'win' ? '胜' : m.result === 'loss' ? '负' : '—';
+      const elo = num(m.eloDelta);
+      return `<div class="ladder-row ${m.result === 'win' ? 'win' : m.result === 'loss' ? 'loss' : ''}">
+        <div class="lm-result"><span class="lm-res ${m.result === 'win' ? 'w' : m.result === 'loss' ? 'l' : ''}">${result}</span><b>${esc(score)}</b><small>F1 : F2</small></div>
+        <div class="lm-map"><b>${esc(ladderMapName(m.map))}</b><span>${esc(fmtFull(date))}${m.team ? ` · ${esc(m.team)}` : ''}</span></div>
+        <div class="lm-kda"><b>${num(m.kills)} / ${num(m.deaths)} / ${num(m.assists)}</b><span>K / D / A</span></div>
+        <div class="lm-metrics"><span>K/D <b>${num(m.kd).toFixed(2)}</b></span><span>ADR <b>${num(m.adr).toFixed(1)}</b></span><span>HS <b>${m.hs ? `${num(m.hs)}%` : '—'}</b></span><span class="${elo > 0 ? 'up' : elo < 0 ? 'down' : ''}">ELO <b>${elo > 0 ? '+' : ''}${elo || '—'}</b></span></div>
+        <div class="lm-action">${local ? `<button class="btn small primary" data-demo-play="${esc(id)}">${icon('play')} 观看</button><button class="icon-btn" data-demo-reveal="${esc(id)}" title="打开所在文件夹">${icon('folder')}</button>` : `<button class="btn small" data-open-url="https://www.faceit.com/en/cs2/room/${esc(id)}">${icon('external')} FACEIT 观看</button><button class="icon-btn" data-ladder-import="${esc(id)}" title="导入浏览器下载的 .dem.zst">${icon('download')}</button>`}</div>
+      </div>`;
+    }).join('')}</div>
+    <div class="ladder-note">${icon('shield')} FACEIT 已把 Demo 下载收紧为登录后的 Watch Demo：本页只做选手与对局索引，不会伪造签名直链。浏览器下载的 <b>.dem.zst</b> 可直接导入，解压后落到 <b>data/demos/faceit</b>。</div>`;
+  }
+
+  function paintLadder() {
+    if (S.view !== 'ladder') return;
+    const box = $('#ladderMatches');
+    if (box) box.innerHTML = ladderMatchesHtml();
+    const status = $('#ladderStatus');
+    if (status) status.textContent = S.ladderLoading ? '正在接入 FACEIT 职业哥节点…' : S.ladderError ? '数据节点异常' : S.ladderProfile ? `最近 ${S.ladderMatches.length} 场天梯对局` : '等待检索';
+  }
+
+  async function importLadderDemo(matchId = '') {
+    const m = S.ladderMatches.find(x => x.matchId === matchId);
+    const p = S.ladderProfile;
+    const meta = m ? {
+      title: `${p?.nickname || 'FACEIT'} · ${ladderMapName(m.map)}`,
+      event: 'FACEIT 天梯',
+      map: m.map || '',
+      date: ladderDateSec(m.date),
+    } : {};
+    try {
+      const res = await window.nexus.importFaceitDemo(matchId, meta);
+      if (res?.canceled) return;
+      S.demos = await window.nexus.listDemos();
+      if (S.view === 'ladder') render();
+      const title = res?.entry?.title || meta.title || 'FACEIT Demo';
+      toast('天梯 Demo 已导入', `${title} · ${fmtSize(res?.entry?.size)} · 可观看`, 'ok');
+    } catch (e) {
+      toast('导入天梯 Demo 失败', e.message, 'err');
+    }
   }
 
   /* --------------------------------------------------------------- modal */
@@ -1684,6 +1894,7 @@
     if (jobEl) jobEl.textContent = label;
     if (S.view === 'demos') render();
   });
+
 
   document.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-view]');

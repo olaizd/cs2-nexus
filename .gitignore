@@ -22,6 +22,10 @@ data/demos/_*
 # local screenshots / captures
 shots/
 
+# python
+__pycache__/
+*.pyc
+
 # editor / OS
 .vscode/
 .idea/
