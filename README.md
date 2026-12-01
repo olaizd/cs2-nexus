@@ -13,7 +13,7 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
 
-- `CS2-NEXUS-Setup-1.0.0.exe`：约 96 MB，双击运行。
+- `CS2-NEXUS-Setup-1.1.0.exe`：约 96 MB，双击运行。
 - 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
 - 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
 - 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”；可以点“更多信息 → 仍要运行”。
@@ -46,9 +46,13 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 ### 04 · 战队与选手档案
 
 - 战队：胜率、地图数、KD、教练、奖金、五人阵容、近期赛程、荣誉。
-- 选手：点击阵容卡或比赛选手行，查看 Rating / ADR / KAST / KD、地图池、荣誉、最近比赛。
+- 选手数据库：左侧“选手档案”进入独立页面，顶部搜索框直接检索 5E 全球选手索引（约 1,227 人），默认展示 Rating 前 60。
+- 结果卡显示头像、战队、国旗、Rating、地图数、5E 排名；支持热门选手快捷检索、分页加载，搜索词和结果在打开档案再关闭后仍保留。
+- 点击结果卡或战队阵容、比赛选手行，打开同一套选手档案：Rating / ADR / KAST / KD、地图池、荣誉、最近 10 场比赛。
 - 平台入口：5E、Steam、FACEIT、完美世界、HLTV。
 - 选手档案内可切换“比赛记录 / 地图 / 荣誉”三个页签。
+
+![选手数据库](docs/screenshots/players.png)
 
 ### 05 · 直播主播矩阵
 

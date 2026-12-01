@@ -532,6 +532,43 @@ function normalizePlayer(id, raw) {
   };
 }
 
+async function searchPlayers(query = '', page = 1, limit = 60) {
+  const q = cleanName(String(query || '').trim()).slice(0, 48);
+  const p = Math.max(1, Math.floor(num(page, 1)));
+  const l = clamp(Math.floor(num(limit, 60)), 1, 60);
+  const url = `${API}/v1/api/csgo/players?name=${encodeURIComponent(q)}&limit=${l}&page=${p}`;
+  const json = await fetchJson(url);
+  const data = json?.data || {};
+  const teams = teamMap();
+  const items = (Array.isArray(data.items) ? data.items : []).map((p) => {
+    const id = str(p.id);
+    const teamId = str(p.team_id);
+    const team = teams.get(teamId) || {};
+    return {
+      id,
+      name: cleanName(p.name || p.highlight_name || id),
+      photo: str(p.Portrait || p.portrait || ''),
+      countryLogo: str(p.country_logo || ''),
+      teamId,
+      teamName: cleanName(team.team_name || p.team_name || ''),
+      teamLogo: str(p.team_logo || team.team_logo || ''),
+      rating: num(p.rating, 0),
+      kd: num(p.kd, 0),
+      maps: num(p.map_count, 0),
+      rank: num(p.rank, 0),
+    };
+  }).filter(x => x.id);
+  return {
+    query: q,
+    page: p,
+    limit: l,
+    total: num(data.total_rows, items.length),
+    pages: num(data.total_page, 1),
+    items,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 async function getPlayerDetail(id, force = false) {
   if (!id || !/^[a-z0-9_]+$/i.test(id)) throw new Error('无效的选手 ID');
   const cachePath = path.join(CACHE, 'players', `${id}.json`);
@@ -1227,6 +1264,7 @@ function registerIpc() {
   ipcMain.handle('refresh', async () => refreshAll(mainWindow));
   ipcMain.handle('team:get', async (_e, id, force) => getTeamDetail(id, !!force));
   ipcMain.handle('player:get', async (_e, id, force) => getPlayerDetail(id, !!force));
+  ipcMain.handle('players:search', async (_e, query, page, limit) => searchPlayers(query, page, limit));
   ipcMain.handle('match:get', async (_e, id, force) => getMatchDetail(id, !!force));
   ipcMain.handle('streams:get', async (_e, id, force) => getLiveStreams(id, !!force));
   ipcMain.handle('major:get', async (_e, force) => getMajorData(!!force));

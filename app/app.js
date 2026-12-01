@@ -61,6 +61,7 @@
     calendar: '<rect x="3.5" y="5" width="17" height="16" rx="1"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M7.5 14h2M14.5 14h2M7.5 17.5h2"/>',
     ranking: '<path d="M5 20V10M12 20V4M19 20v-7"/><path d="M3 20h18"/>',
     teams: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.4-4 2.4-6 5.5-6s5.1 2 5.5 6"/><circle cx="17" cy="9" r="2.6"/><path d="M15 14.2c2.8-.4 4.8 1.5 5.2 5.1"/>',
+    player: '<circle cx="12" cy="7.5" r="3.8"/><path d="M4.5 21c.5-5 3.3-7.5 7.5-7.5s7 2.5 7.5 7.5"/><path d="M6.5 4.5L4 2M17.5 4.5L20 2"/>',
     demo: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-2.4 2.4-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.6v.2h-3.4v-.2a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1L5.6 17l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.6-1H4v-3.4h.4a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9L5.6 7.6 8 5.2l.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.6V4h3.4v.2a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1 2.4 2.4-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.6 1h.2v3.4H20a1.7 1.7 0 00-1.6 1z"/>',
     search: '<circle cx="11" cy="11" r="6.2"/><path d="M16 16l4.2 4.2"/>',
@@ -107,6 +108,8 @@
     schStatus: 'all', schEvent: 'all', schQuery: '',
     rankKind: 'valve', rankRegion: '全部', rankQuery: '', rankLimit: 80,
     teamQuery: '', teamSort: 'valve', teamLimit: 60,
+    playerQuery: '', playerResults: [], playerTotal: 0, playerGlobalTotal: 0, playerPage: 1, playerPages: 1,
+    playerLoading: false, playerError: '', playerLoaded: false, playerRequestId: 0, playerTimer: 0,
     demoJobs: {},
     major: null, majorPicks: {}, majorStage: 'stage1', majorSlot: null, majorLoading: false, majorError: '',
     modal: null,
@@ -120,6 +123,7 @@
     { id: 'schedule', label: '赛程矩阵', en: 'SCHEDULE', icon: 'calendar', eyebrow: 'MATCH MATRIX', title: '赛程矩阵' },
     { id: 'rankings', label: '世界排名', en: 'RANKINGS', icon: 'ranking', eyebrow: 'GLOBAL LADDER', title: '世界排名' },
     { id: 'teams', label: '战队档案', en: 'TEAMS', icon: 'teams', eyebrow: 'TEAM DOSSIER', title: '战队档案' },
+    { id: 'players', label: '选手档案', en: 'PLAYERS', icon: 'player', eyebrow: 'PLAYER DATABASE', title: '选手档案' },
     { id: 'major', label: 'Major 作业', en: 'PICKEM', icon: 'trophy', eyebrow: 'MAJOR PICKEM', title: 'Major 作业' },
     { id: 'demos', label: 'Demo 中枢', en: 'DEMO HUB', icon: 'demo', eyebrow: 'REPLAY VAULT', title: 'Demo 中枢' },
   ];
@@ -267,6 +271,7 @@
     $('#pageEyebrow').textContent = S.view === 'settings' ? 'TERMINAL CONFIG' : meta.eyebrow;
     $('#pageTitle').textContent = S.view === 'settings' ? '终端设置' : meta.title;
     if (S.view === 'major' && !S.major && !S.majorLoading) loadMajor();
+    if (S.view === 'players' && !S.playerLoaded && !S.playerLoading) loadPlayers('');
     render();
     $('#view').scrollTop = 0;
   }
@@ -279,6 +284,7 @@
     else if (S.view === 'schedule') v.innerHTML = renderSchedule();
     else if (S.view === 'rankings') v.innerHTML = renderRankings();
     else if (S.view === 'teams') v.innerHTML = renderTeams();
+    else if (S.view === 'players') v.innerHTML = renderPlayers();
     else if (S.view === 'major') v.innerHTML = renderMajor();
     else if (S.view === 'demos') v.innerHTML = renderDemos();
     else if (S.view === 'settings') v.innerHTML = renderSettings();
@@ -360,6 +366,52 @@
     v.querySelectorAll('.sch-event-select').forEach(sel => sel.addEventListener('change', () => { S.schEvent = sel.value; render(); }));
     v.querySelectorAll('.rank-query').forEach(inp => inp.addEventListener('input', () => { S.rankQuery = inp.value; rerenderKeepingFocus('.rank-query'); }));
     v.querySelectorAll('.team-query').forEach(inp => inp.addEventListener('input', () => { S.teamQuery = inp.value; rerenderKeepingFocus('.team-query'); }));
+    const pdSearch = $('#playerSearch');
+    if (pdSearch) {
+      pdSearch.addEventListener('input', () => {
+        S.playerQuery = pdSearch.value;
+        clearTimeout(S.playerTimer);
+        S.playerTimer = setTimeout(() => loadPlayers(pdSearch.value), 260);
+      });
+      pdSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          clearTimeout(S.playerTimer);
+          loadPlayers(pdSearch.value);
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          clearTimeout(S.playerTimer);
+          pdSearch.value = '';
+          S.playerQuery = '';
+          loadPlayers('');
+        }
+      });
+    }
+    v.querySelectorAll('[data-player-clear]').forEach(b => b.addEventListener('click', () => {
+      clearTimeout(S.playerTimer);
+      const input = $('#playerSearch');
+      if (input) { input.value = ''; input.focus(); }
+      S.playerQuery = '';
+      loadPlayers('');
+    }));
+    v.querySelectorAll('[data-player-example]').forEach(b => b.addEventListener('click', () => {
+      clearTimeout(S.playerTimer);
+      const input = $('#playerSearch');
+      if (input) { input.value = b.dataset.playerExample; input.focus(); }
+      S.playerQuery = b.dataset.playerExample;
+      loadPlayers(b.dataset.playerExample);
+    }));
+    v.querySelectorAll('[data-player-refresh-list]').forEach(b => b.addEventListener('click', () => loadPlayers(S.playerQuery, 1, { full: true })));
+    const pdResults = $('#playerResults');
+    if (pdResults) pdResults.addEventListener('click', (e) => {
+      const more = e.target.closest('[data-player-more]');
+      if (more) { loadPlayers(S.playerQuery, S.playerPage + 1, { append: true }); return; }
+      const retry = e.target.closest('[data-player-retry]');
+      if (retry) { loadPlayers(S.playerQuery, 1); return; }
+      const card = e.target.closest('[data-player]');
+      if (card) { e.stopPropagation(); openPlayer(card.dataset.player); }
+    });
   }
 
   async function setFavorite(id) {
@@ -1103,6 +1155,116 @@
         <div style="margin-top:14px;display:flex;gap:7px"><button class="btn small" data-open-folder="data">${icon('database')} 数据目录</button><button class="btn small ghost" data-open-url="https://www.hltv.org/ranking/teams">${icon('external')} HLTV 排名</button></div>
       </div></div>
     </div>`;
+  }
+
+  /* --------------------------------------------------------------- render: players */
+  async function loadPlayers(query = '', page = 1, opts = {}) {
+    const rid = ++S.playerRequestId;
+    S.playerQuery = String(query || '');
+    S.playerLoading = true;
+    S.playerError = '';
+    if (!opts.append) {
+      S.playerResults = [];
+      S.playerTotal = 0;
+    }
+    if (opts.full) render(); else paintPlayers();
+    try {
+      const res = await window.nexus.searchPlayers(S.playerQuery, page, 60);
+      if (rid !== S.playerRequestId) return;
+      const items = Array.isArray(res.items) ? res.items : [];
+      S.playerResults = opts.append ? [...S.playerResults, ...items] : items;
+      S.playerTotal = num(res.total, items.length);
+      if (!S.playerQuery && !opts.append) S.playerGlobalTotal = S.playerTotal;
+      S.playerPage = num(res.page, page);
+      S.playerPages = num(res.pages, 1);
+      S.playerLoaded = true;
+    } catch (e) {
+      if (rid !== S.playerRequestId) return;
+      S.playerError = e.message || '选手数据节点无响应';
+    } finally {
+      if (rid === S.playerRequestId) {
+        S.playerLoading = false;
+        paintPlayers();
+      }
+    }
+  }
+
+  function paintPlayers() {
+    if (S.view !== 'players') return;
+    const box = $('#playerResults');
+    if (box) box.innerHTML = playerResultsHtml();
+    const count = $('#playerCount');
+    if (count) count.textContent = `${fmtNum(S.playerResults.length)} / ${fmtNum(S.playerTotal || 0)}`;
+    const total = $('#pdTotal');
+    if (total) total.textContent = (S.playerGlobalTotal || S.playerTotal) ? fmtNum(S.playerGlobalTotal || S.playerTotal) : '—';
+    const top = S.playerResults[0];
+    const topName = $('#pdTop');
+    if (topName) topName.textContent = top?.name || '—';
+    const topMeta = $('#pdTopMeta');
+    if (topMeta) topMeta.textContent = top ? `RATING ${top.rating ? top.rating.toFixed(2) : '—'}` : '等待检索';
+    const status = $('#playerStatus');
+    if (status) status.textContent = S.playerLoading ? '正在检索 5E 数据节点…' : S.playerError ? '数据节点异常' : `已加载 ${fmtNum(S.playerResults.length)} 名选手`;
+  }
+
+  function renderPlayers() {
+    const top = S.playerResults[0];
+    const total = S.playerGlobalTotal || S.playerTotal || 0;
+    const status = S.playerLoading ? '正在检索 5E 数据节点…' : S.playerError ? '数据节点异常' : `已加载 ${fmtNum(S.playerResults.length)} 名选手`;
+    const quick = ['ZywOo', 'donk', 'm0NESY', 's1mple', 'NiKo'];
+    return `<div class="player-directory">
+      <div class="pd-hero">
+        <div class="pd-hero-main">
+          <div class="eyebrow">PLAYER DATABASE / 5E PLAY NODE</div>
+          <h1 class="pd-title">选手档案</h1>
+          <p class="pd-desc">输入选手名字，直接检索 5E 全球选手索引；点开卡片即可查看比赛记录、地图数据、荣誉与平台档案。</p>
+          <div class="pd-search">
+            ${icon('search')}
+            <input id="playerSearch" value="${esc(S.playerQuery)}" placeholder="搜索选手名字，例如 ZywOo / donk / m0NESY" autocomplete="off" spellcheck="false" />
+            <button class="pd-clear" data-player-clear title="清空搜索">${icon('close')}</button>
+          </div>
+          <div class="pd-quick"><span>快速检索</span>${quick.map(n => `<button data-player-example="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+        </div>
+        <div class="pd-stats">
+          <div class="pd-stat"><div class="k">TOTAL PLAYERS</div><div class="v"><span id="pdTotal">${total ? fmtNum(total) : '—'}</span></div><div class="s">5E 选手数据库</div></div>
+          <div class="pd-stat"><div class="k">CURRENT RESULTS</div><div class="v"><span id="playerCount">${fmtNum(S.playerResults.length)} / ${fmtNum(total)}</span></div><div class="s">当前检索结果</div></div>
+          <div class="pd-stat"><div class="k">TOP RESULT</div><div class="v pd-stat-name" id="pdTop">${esc(top?.name || '—')}</div><div class="s" id="pdTopMeta">${top ? `RATING ${top.rating ? top.rating.toFixed(2) : '—'}` : '等待检索'}</div></div>
+          <div class="pd-stat"><div class="k">DATA SOURCE</div><div class="v pd-stat-name">5E PLAY</div><div class="s">PLAYER INDEX / LIVE</div></div>
+        </div>
+      </div>
+      <div class="pd-body">
+        <div class="pd-toolbar"><div class="pd-toolbar-left"><span class="tag">SEARCH RESULTS</span><span id="playerStatus">${esc(status)}</span></div><div class="pd-toolbar-right"><button class="btn small ghost" data-player-refresh-list>${icon('refresh')} 刷新</button></div></div>
+        <div id="playerResults">${playerResultsHtml()}</div>
+      </div>
+    </div>`;
+  }
+
+  function playerResultsHtml() {
+    if (S.playerLoading && !S.playerResults.length) {
+      return `<div class="pd-grid">${Array.from({ length: 8 }).map(() => `<div class="pd-card pd-skeleton"><div class="pd-avatar skeleton"></div><div class="pd-main"><div class="skeleton" style="height:14px;width:58%;margin-bottom:9px"></div><div class="skeleton" style="height:9px;width:38%;margin-bottom:12px"></div><div class="skeleton" style="height:8px;width:80%"></div></div></div>`).join('')}</div>`;
+    }
+    if (S.playerError && !S.playerResults.length) {
+      return `<div class="pd-empty">${icon('alert')}<b>选手数据节点无响应</b><span>${esc(S.playerError)}</span><button class="btn small" data-player-retry>${icon('refresh')} 重新检索</button></div>`;
+    }
+    if (!S.playerResults.length) {
+      return `<div class="pd-empty">${icon('search')}<b>${S.playerQuery ? '没有找到匹配的选手' : '选手索引待同步'}</b><span>${S.playerQuery ? '换一个名字或输入更短的关键词试试' : '点击刷新重新载入 5E 选手索引'}</span></div>`;
+    }
+    const more = !S.playerError && S.playerResults.length < S.playerTotal;
+    return `${S.playerError ? `<div class="pd-note">${icon('alert')} ${esc(S.playerError)}</div>` : ''}
+      <div class="pd-grid">${S.playerResults.map(p => {
+        const teamName = p.teamId ? (p.teamName || '未知战队') : '自由选手';
+        const rank = p.rank ? `#${p.rank}` : '—';
+        return `<div class="pd-card" data-player="${esc(p.id)}" title="打开 ${esc(p.name)} 选手档案">
+          <div class="pd-avatar">${logoImg(p.photo, p.name)}</div>
+          <div class="pd-main">
+            <div class="pd-name-row"><span class="pd-name">${esc(p.name)}</span>${p.rank && p.rank <= 20 ? `<span class="pill amber pd-top">TOP ${p.rank}</span>` : ''}</div>
+            <div class="pd-team">${p.teamLogo ? logoImg(p.teamLogo, p.teamName, 'pd-team-logo') : ''}<span>${esc(teamName)}</span>${p.countryLogo ? `<img class="pd-flag" src="${esc(p.countryLogo)}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ''}</div>
+            <div class="pd-meta"><span>RATING <b>${p.rating ? p.rating.toFixed(2) : '—'}</b></span><span>MAPS <b>${fmtNum(p.maps)}</b></span><span>5E RANK <b>${p.rank ? '#' + p.rank : '—'}</b></span></div>
+          </div>
+          <div class="pd-side"><div class="pd-rank">${rank}</div><div class="pd-open">${icon('arrowRight')}</div></div>
+        </div>`;
+      }).join('')}</div>
+      ${more ? `<div class="pd-more"><button class="btn small ghost" data-player-more>加载更多 <span>${fmtNum(S.playerTotal - S.playerResults.length)} REMAIN</span></button></div>` : ''}
+      ${S.playerLoading ? `<div class="pd-loading">正在检索下一页…</div>` : ''}`;
   }
 
   /* --------------------------------------------------------------- modal */

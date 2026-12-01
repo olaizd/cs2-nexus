@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('nexus', {
   refresh: () => invoke('refresh'),
   getTeam: (id, force) => invoke('team:get', id, force),
   getPlayer: (id, force) => invoke('player:get', id, force),
+  searchPlayers: (query, page, limit) => invoke('players:search', query, page, limit),
   getMatch: (id, force) => invoke('match:get', id, force),
   getStreams: (id, force) => invoke('streams:get', id, force),
   getMajor: (force) => invoke('major:get', force),
