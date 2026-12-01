@@ -13,7 +13,8 @@ CS2 NEXUS 是一个 Electron 桌面应用，把每天要开的几个 CS2 页面�
 
 Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/latest) 页面：
 
-- `CS2-NEXUS-Setup-1.3.1.exe`：约 105 MB，双击运行（内置 Python 3.13，无需另装）。
+- `CS2-NEXUS-Setup-1.3.2.exe`：约 105 MB，双击运行（内置 Python 3.13，无需另装）。
+- 已安装版本会在启动时检查 GitHub Releases；发现新版后由你选择下载、稍后或跳过，不静默安装。
 - 安装程序会显示目录选择页，可以安装到任意可写目录；默认优先使用 `F:\CS2 NEXUS`，没有 F 盘时使用当前用户的 `LocalAppData\Programs\CS2 NEXUS`。
 - 安装目录下的 `data` 文件夹用于缓存、设置、Major 作业和 Demo，建议选择非系统盘或当前用户有写入权限的目录。
 - 安装包未做代码签名，Windows SmartScreen 可能提示“未知发布者”；可以点“更多信息 → 仍要运行”。
@@ -111,6 +112,13 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 
 ![FACEIT Downloads API Token 配置](docs/screenshots/faceit-token.png)
 
+### 09 · 应用更新
+
+- 启动时读取 GitHub Releases 的 latest 版本（默认开启，可在“终端设置 → 启动时检查更新”关闭），设置页也可随时手动检查。
+- 发现新版后显示当前版本、最新版本、发布日期、Release Notes 和安装包大小，由你选择 **下载更新 / 稍后 / 跳过此版本**；跳过的版本只影响自动提示，手动检查仍会显示。
+- 安装包下载到 `data/updates`，进度实时显示；下载完成后校验 `Content-Length`、asset size 和 GitHub 提供的 SHA256 digest（若存在）。
+- 安装必须由你再次确认；程序启动 NSIS 安装包后退出，不静默安装、不替换正在运行的文件。
+
 ---
 
 ## 预览
@@ -132,6 +140,7 @@ Windows 安装包在 [Releases](https://github.com/olaizd/cs2-nexus/releases/lat
 - **5EPlay 数据节点**：实时赛程、比赛详情、战队、选手、地图、赔率、Valve 排名。
 - **FACEIT**：官方 Data API（玩家资料与最近 20 场）、昵称解析、Downloads API 签名下载；Data API Key 与 Downloads Token 分别用 Electron `safeStorage` 加密。
 - **HLTV**：官方世界排名、比赛页、Demo 链接；通过本地 Python 解析 Cloudflare 保护页面。
+- **GitHub Releases API**：读取 latest release 做版本比较，下载 Windows 安装包并校验大小 / SHA256；安装由用户确认，不静默执行。
 - **内置 Python 3.13 + curl_cffi + BeautifulSoup + lxml + zstandard**：HLTV 页面、R2 下载链路、FACEIT 数据与 `.dem.zst` 解压；安装包自带解释器，不要求系统 Python。
 - **Window / PowerShell**：便携版打包、CS2 安装路径检测、Demo 解压与启动。
 

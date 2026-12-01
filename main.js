@@ -5,6 +5,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const crypto = require('crypto');
 
 const APP_DIR = __dirname;
 const ROOT = app.isPackaged ? path.dirname(process.execPath) : __dirname;
@@ -12,6 +13,7 @@ const DATA = path.join(ROOT, 'data');
 const SEED = path.join(DATA, 'seed');
 const CACHE = path.join(DATA, 'cache');
 const DEMOS = path.join(DATA, 'demos');
+const UPDATES = path.join(DATA, 'updates');
 const APP_DATA = path.join(DATA, 'app');
 const STORE_FILE = path.join(APP_DATA, 'settings.json');
 const DEMO_INDEX = path.join(DEMOS, 'index.json');
@@ -57,7 +59,7 @@ const state = {
   valve: [],
   hltv: [],
   hltvOfficial: [],
-  settings: { favoriteTeamId: 'csgo_tm_5995', autoRefresh: true, cs2Path: '' },
+  settings: { favoriteTeamId: 'csgo_tm_5995', autoRefresh: true, cs2Path: '', checkUpdates: true, skippedUpdateVersion: '' },
   lastSync: 0,
 };
 let demoEventsBound = false;
@@ -66,6 +68,8 @@ let activeFaceitDownload = null;
 let faceitTokenEnc = '';
 let faceitDataKeyEnc = '';
 let faceitWatch = null;
+let latestRelease = null;
+let activeUpdateDownload = null;
 
 /* ------------------------------------------------------------------ utils */
 const readJson = (p, fallback = null) => {
@@ -236,6 +240,7 @@ function snapshot() {
     favorite: buildBrief(state.teamsIndex.find(t => t.team_id === state.settings.favoriteTeamId) || state.teamsIndex[0] || {}),
     lastSync: state.lastSync,
     generatedAt: new Date().toISOString(),
+    appVersion: app.getVersion(),
     faceitTokenConfigured: !!faceitTokenEnc,
     faceitDataKeyConfigured: !!faceitDataKeyEnc,
     faceitDownloads: app.getPath('downloads'),
@@ -1501,6 +1506,189 @@ function saveSettings(patch) {
   return state.settings;
 }
 
+/* ------------------------------------------------------------------ updates */
+function versionParts(value) {
+  const m = String(value || '').trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$/);
+  if (!m) return null;
+  return { nums: [num(m[1]), num(m[2]), num(m[3])], pre: str(m[4]) };
+}
+
+function compareVersions(a, b) {
+  const av = versionParts(a);
+  const bv = versionParts(b);
+  if (!av || !bv) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (av.nums[i] !== bv.nums[i]) return av.nums[i] > bv.nums[i] ? 1 : -1;
+  }
+  if (!av.pre && bv.pre) return 1;
+  if (av.pre && !bv.pre) return -1;
+  return av.pre === bv.pre ? 0 : (av.pre > bv.pre ? 1 : -1);
+}
+
+function updateAsset(release) {
+  const assets = Array.isArray(release?.assets) ? release.assets : [];
+  return assets.find(a => /^CS2[-_ ]NEXUS[-_ ]Setup/i.test(str(a.name)) && /\.exe$/i.test(str(a.name)))
+    || assets.find(a => /setup/i.test(str(a.name)) && /\.exe$/i.test(str(a.name)))
+    || assets.find(a => /\.exe$/i.test(str(a.name)))
+    || null;
+}
+
+async function checkForUpdates() {
+  const current = app.getVersion();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const res = await fetch('https://api.github.com/repos/olaizd/cs2-nexus/releases/latest', {
+      signal: ctl.signal,
+      headers: {
+        'User-Agent': `CS2-NEXUS/${current}`,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Cache-Control': 'no-cache',
+      },
+    });
+    if (res.status === 404) {
+      latestRelease = null;
+      return { ok: true, current, latest: '', hasUpdate: false, releaseUrl: 'https://github.com/olaizd/cs2-nexus/releases' };
+    }
+    if (!res.ok) throw new Error(`GitHub 更新接口 HTTP ${res.status}`);
+    const release = await res.json();
+    if (!release || release.draft || release.prerelease) {
+      return { ok: true, current, latest: '', hasUpdate: false, releaseUrl: 'https://github.com/olaizd/cs2-nexus/releases' };
+    }
+    const latest = str(release.tag_name).replace(/^v/i, '');
+    if (!versionParts(latest)) throw new Error(`无法识别版本号 ${latest || '（空）'}`);
+    const asset = updateAsset(release);
+    const hasUpdate = compareVersions(latest, current) > 0;
+    if (hasUpdate && !asset) throw new Error('GitHub 最新版没有可用的 Windows 安装包');
+    latestRelease = hasUpdate ? {
+      latest,
+      releaseUrl: str(release.html_url) || 'https://github.com/olaizd/cs2-nexus/releases',
+      notes: str(release.body).slice(0, 4000),
+      publishedAt: str(release.published_at),
+      asset: asset ? {
+        name: str(asset.name),
+        size: num(asset.size, 0),
+        url: str(asset.browser_download_url),
+        digest: str(asset.digest),
+      } : null,
+    } : null;
+    return {
+      ok: true,
+      current,
+      latest,
+      hasUpdate,
+      releaseUrl: latestRelease?.releaseUrl || 'https://github.com/olaizd/cs2-nexus/releases',
+      notes: latestRelease?.notes || '',
+      publishedAt: latestRelease?.publishedAt || '',
+      assetName: latestRelease?.asset?.name || '',
+      assetSize: latestRelease?.asset?.size || 0,
+    };
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('检查更新超时，请检查网络后重试');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function sendUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update:progress', payload);
+}
+
+function safeInstallerName(name) {
+  const base = path.basename(str(name)).replace(/[^\w.\- ]+/g, '_');
+  return /\.exe$/i.test(base) ? base : `CS2-NEXUS-Setup-${app.getVersion()}.exe`;
+}
+
+function digestMatches(fileDigest, expected) {
+  const m = str(expected).match(/^sha256:([a-f0-9]{64})$/i);
+  return !m || m[1].toLowerCase() === fileDigest;
+}
+
+async function fileSha256(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(file);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function downloadUpdate() {
+  if (!latestRelease?.asset?.url) throw new Error('没有可下载的新版本，请先检查更新');
+  if (activeUpdateDownload) throw new Error('安装包正在下载，请稍候');
+  const asset = latestRelease.asset;
+  if (!/^https:\/\//i.test(asset.url)) throw new Error('更新地址无效');
+  fs.mkdirSync(UPDATES, { recursive: true });
+  const name = safeInstallerName(asset.name);
+  const target = path.join(UPDATES, name);
+  const partial = target + '.part';
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10 * 60 * 1000);
+  activeUpdateDownload = { target, controller: ctl };
+  try {
+    const res = await fetch(asset.url, {
+      signal: ctl.signal,
+      redirect: 'follow',
+      headers: { 'User-Agent': `CS2-NEXUS/${app.getVersion()}`, 'Accept': 'application/octet-stream' },
+    });
+    if (!res.ok) throw new Error(`安装包下载失败（HTTP ${res.status}）`);
+    if (!res.body) throw new Error('安装包响应为空');
+    const total = num(res.headers.get('content-length'), 0) || num(asset.size, 0);
+    const reader = res.body.getReader();
+    const fh = await fsp.open(partial, 'w');
+    const hash = crypto.createHash('sha256');
+    let received = 0;
+    let lastPaint = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const buf = Buffer.from(value);
+        await fh.write(buf);
+        hash.update(buf);
+        received += buf.length;
+        const now = Date.now();
+        if (now - lastPaint > 120 || (total && received >= total)) {
+          lastPaint = now;
+          sendUpdateProgress({ phase: 'downloading', received, total, percent: total ? Math.min(100, Math.round(received / total * 100)) : 0 });
+        }
+      }
+    } finally {
+      await fh.close();
+    }
+    if (total && received !== total) throw new Error(`安装包大小不完整（${received}/${total} B）`);
+    if (asset.size && received !== asset.size) throw new Error(`安装包大小校验失败（${received}/${asset.size} B）`);
+    const digest = hash.digest('hex');
+    if (!digestMatches(digest, asset.digest)) throw new Error('安装包 SHA256 校验失败');
+    await fsp.rename(partial, target);
+    sendUpdateProgress({ phase: 'done', received, total: total || received, percent: 100 });
+    return { path: target, name, size: received, sha256: digest };
+  } catch (e) {
+    try { await fsp.unlink(partial); } catch {}
+    if (e.name === 'AbortError') throw new Error('安装包下载超时，请重试');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    activeUpdateDownload = null;
+  }
+}
+
+async function installUpdate(file) {
+  const target = path.resolve(str(file));
+  if (!target.startsWith(path.resolve(UPDATES) + path.sep) || !/\.exe$/i.test(target)) {
+    throw new Error('安装包路径无效');
+  }
+  const st = await fsp.stat(target).catch(() => null);
+  if (!st || !st.isFile() || st.size < 1024 * 1024) throw new Error('安装包不存在或不完整，请重新下载');
+  const child = spawn(target, [], { cwd: UPDATES, detached: true, stdio: 'ignore' });
+  child.unref();
+  setTimeout(() => app.quit(), 700);
+  return { launched: true };
+}
+
 function faceitTokenStatus() {
   return {
     configured: !!faceitTokenEnc,
@@ -1629,6 +1817,14 @@ function registerIpc() {
     return next;
   });
   ipcMain.handle('settings:get', async () => state.settings);
+  ipcMain.handle('update:check', async () => checkForUpdates());
+  ipcMain.handle('update:download', async () => downloadUpdate());
+  ipcMain.handle('update:install', async (_e, file) => installUpdate(file));
+  ipcMain.handle('update:open-release', async () => {
+    const url = latestRelease?.releaseUrl || 'https://github.com/olaizd/cs2-nexus/releases';
+    if (/^https:\/\/github\.com\/olaizd\/cs2-nexus\/releases/i.test(url)) await shell.openExternal(url);
+    return true;
+  });
   ipcMain.handle('demo:resolve', async (_e, id) => resolveDemo(id));
   ipcMain.handle('demo:download', async (_e, id) => downloadDemo(id));
   ipcMain.handle('demo:list', async () => demoIndex());
@@ -1662,6 +1858,7 @@ app.whenReady().then(() => {
   fs.mkdirSync(CACHE, { recursive: true });
   fs.mkdirSync(DEMOS, { recursive: true });
   fs.mkdirSync(FACEIT_DEMOS, { recursive: true });
+  fs.mkdirSync(UPDATES, { recursive: true });
   fs.mkdirSync(APP_DATA, { recursive: true });
   configureStreamImages();
   registerIpc();

@@ -28,6 +28,10 @@ contextBridge.exposeInMainWorld('nexus', {
   setFavorite: (id) => invoke('favorite:set', id),
   getSettings: () => invoke('settings:get'),
   setSettings: (patch) => invoke('settings:set', patch),
+  checkForUpdates: () => invoke('update:check'),
+  downloadUpdate: () => invoke('update:download'),
+  installUpdate: (file) => invoke('update:install', file),
+  openUpdateRelease: () => invoke('update:open-release'),
   resolveDemo: (id) => invoke('demo:resolve', id),
   downloadDemo: (id) => invoke('demo:download', id),
   listDemos: () => invoke('demo:list'),
@@ -46,5 +50,6 @@ contextBridge.exposeInMainWorld('nexus', {
   onDemoProgress: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('demo:progress', fn); return () => ipcRenderer.removeListener('demo:progress', fn); },
   onFaceitProgress: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('faceit:progress', fn); return () => ipcRenderer.removeListener('faceit:progress', fn); },
   onFaceitWatch: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('faceit:watch', fn); return () => ipcRenderer.removeListener('faceit:watch', fn); },
+  onUpdateProgress: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('update:progress', fn); return () => ipcRenderer.removeListener('update:progress', fn); },
   onWinState: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('win:state', fn); return () => ipcRenderer.removeListener('win:state', fn); },
 });

@@ -116,6 +116,9 @@
     faceitTokenConfigured: false, faceitDataKeyConfigured: false, faceitDownloads: '',
     demoJobs: {},
     major: null, majorPicks: {}, majorStage: 'stage1', majorSlot: null, majorLoading: false, majorError: '',
+    appVersion: '',
+    updateChecking: false, updateStatus: '', updateInfo: null,
+    update: { phase: 'idle', info: null, received: 0, total: 0, percent: 0, error: '', file: '', name: '' },
     modal: null,
     paletteOpen: false, paletteQuery: '', paletteSel: 0,
     lastSync: 0,
@@ -165,6 +168,7 @@
         S.ready = true;
         render();
         toast('数据链路已建立', `${snap.matches.length} 场比赛 · ${snap.teams.length} 支战队 · ${snap.demos.length} 个本地 Demo`, 'ok');
+        if (S.settings.checkUpdates !== false) setTimeout(() => checkUpdates(true), 2200);
       }, 260);
     } catch (e) {
       clearInterval(bootTimer);
@@ -175,6 +179,7 @@
 
   function hydrate(snap) {
     S.snapshot = snap;
+    S.appVersion = snap.appVersion || S.appVersion || '1.3.2';
     const now = Date.now() / 1000;
     S.matches = (snap.matches || []).map(m =>
       m.status === 'live' && m.planTs && now - m.planTs > 3 * 3600 ? { ...m, status: 'finished' } : m
@@ -296,6 +301,15 @@
         if (d.reason === 'expired') toast('下载监听已过期', '可重新点 FACEIT 观看再试', 'err');
       }
     });
+    window.nexus.onUpdateProgress((d) => {
+      if (!S.update || !['downloading', 'ready'].includes(S.update.phase)) return;
+      if (d?.phase === 'downloading') {
+        S.update.received = num(d.received, 0);
+        S.update.total = num(d.total, 0);
+        S.update.percent = num(d.percent, 0);
+        if (S.modal?.type === 'update') paintUpdateProgress();
+      }
+    });
     window.nexus.onWinState(({ maximized }) => document.body.classList.toggle('maximized', maximized));
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette($('#globalSearch').value); }
@@ -410,8 +424,14 @@
         const next = !S.settings.autoRefresh;
         S.settings = await window.nexus.setSettings({ autoRefresh: next });
         render();
+      } else if (key === 'checkUpdates') {
+        const next = S.settings.checkUpdates === false;
+        S.settings = await window.nexus.setSettings({ checkUpdates: next });
+        render();
       }
     }));
+    v.querySelectorAll('[data-check-updates]').forEach(b => b.addEventListener('click', () => checkUpdates(false)));
+    v.querySelectorAll('[data-update-release]').forEach(b => b.addEventListener('click', () => window.nexus.openUpdateRelease()));
     v.querySelectorAll('[data-faceit-token-save]').forEach(b => b.addEventListener('click', saveFaceitToken));
     v.querySelectorAll('[data-faceit-token-clear]').forEach(b => b.addEventListener('click', clearFaceitToken));
     v.querySelectorAll('[data-faceit-data-key-save]').forEach(b => b.addEventListener('click', saveFaceitDataKey));
@@ -1277,10 +1297,14 @@
   /* --------------------------------------------------------------- render: settings */
   function renderSettings() {
     const path = S.snapshot?.storage || {};
+    const ver = S.appVersion || '1.3.2';
+    const hasNew = !!S.updateInfo?.hasUpdate;
+    const updateLabel = S.updateChecking ? 'CHECKING' : hasNew ? `NEW v${esc(S.updateInfo.latest)}` : S.updateStatus === 'error' ? 'CHECK FAILED' : 'UP TO DATE';
     return `<div class="settings-grid">
       <div class="panel"><div class="panel-head"><h3>终端配置</h3><span class="tag">SYSTEM</span></div><div class="panel-body">
         <div class="set-row"><div class="si"><b>主队锁定</b><span>主页雷达与赛程优先显示该战队</span></div><div class="sv">${esc(S.favorite?.name || '—')}</div><button class="btn small" data-view="teams">${icon('star')} 选择</button></div>
         <div class="set-row"><div class="si"><b>实时自动同步</b><span>每 60 秒拉取 5E 实时赛程；每 15 分钟刷新双榜与战队索引</span></div><button class="switch ${S.settings.autoRefresh !== false ? 'on' : ''}" data-setting="autoRefresh"></button></div>
+        <div class="set-row"><div class="si"><b>启动时检查更新</b><span>从 GitHub Releases 读取最新版本；发现更新后由你决定是否下载</span></div><button class="switch ${S.settings.checkUpdates !== false ? 'on' : ''}" data-setting="checkUpdates"></button></div>
         <div class="set-row"><div class="si"><b>CS2 安装目录</b><span>用于复制 .dem 并启动 +playdemo</span></div><div class="sv">${esc(S.cs2Path || '未检测')}</div><button class="btn small" data-detect-cs2>${icon('gamepad')} 检测</button></div>
         <div class="set-row"><div class="si"><b>数据存储根目录</b><span>所有缓存、Demo、日志均保存在 F 盘</span></div><div class="sv">${esc(path.root || 'F:\\工作区\\cs2-nexus')}</div><button class="icon-btn" data-open-folder="data">${icon('external')}</button></div>
       </div></div>
@@ -1307,8 +1331,12 @@
         <div class="set-row"><div class="si"><b>Demo 仓库</b><span>${esc(path.demos || '')}</span></div><button class="btn small ghost" data-open-folder="demos">${icon('folder')} 打开</button></div>
         <div class="set-row"><div class="si"><b>缓存目录</b><span>${esc(path.cache || '')}</span></div><span class="pill">F DRIVE ONLY</span></div>
       </div></div>
-      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD 1.3.1</span></div><div class="panel-body">
+      <div class="panel"><div class="panel-head"><h3>关于 NEXUS</h3><span class="tag">BUILD ${esc(ver)}</span></div><div class="panel-body">
         <div class="source-box" style="border:0;padding:0;background:transparent"><div class="label">CS2 NEXUS / TACTICAL TERMINAL</div><p>面向 CS2 赛事观察者的本地桌面终端。整合 V社与 HLTV 双排名、5E 赛程与战队档案、选手数据库、FACEIT 职业哥天梯索引、赛前胜率推演、HLTV Demo 下载与 CS2 回放链路。所有数据、缓存与 Demo 均保存在 F 盘，不写入 C 盘。</p></div>
+        <div class="update-check-box">
+          <div class="update-check-text"><span class="label">VERSION / GITHUB RELEASES</span><b>v${esc(ver)}</b><em>${esc(updateLabel)}</em></div>
+          <div class="update-check-actions"><button class="btn small" data-check-updates ${S.updateChecking ? 'disabled' : ''}>${icon('refresh')} ${S.updateChecking ? '检查中…' : '检查更新'}</button><button class="btn small ghost" data-update-release>${icon('external')} Release</button></div>
+        </div>
         <div class="tag-line" style="margin-top:12px"><span class="pill">Electron 38</span><span class="pill">NODE 24</span><span class="pill">5E DATA</span><span class="pill">FACEIT LADDER</span><span class="pill">HLTV BRIDGE</span></div>
         <div style="margin-top:14px;display:flex;gap:7px"><button class="btn small" data-open-folder="data">${icon('database')} 数据目录</button><button class="btn small ghost" data-open-url="https://www.hltv.org/ranking/teams">${icon('external')} HLTV 排名</button></div>
       </div></div>
@@ -1648,6 +1676,155 @@
     }
   }
 
+  /* --------------------------------------------------------------- updates */
+  async function checkUpdates(silent = false) {
+    if (S.updateChecking) return;
+    S.updateChecking = true;
+    S.updateStatus = 'checking';
+    if (S.view === 'settings') render();
+    try {
+      const info = await window.nexus.checkForUpdates();
+      S.updateInfo = info;
+      S.appVersion = info.current || S.appVersion;
+      S.updateStatus = info.hasUpdate ? 'available' : 'latest';
+      if (info.hasUpdate) {
+        const skipped = S.settings.skippedUpdateVersion === info.latest;
+        if (!silent || !skipped) {
+          S.update = { phase: 'available', info, received: 0, total: info.assetSize || 0, percent: 0, error: '', file: '', name: info.assetName || '' };
+          openUpdateModal(info);
+        }
+      } else if (!silent) {
+        toast('已是最新版本', `当前 v${info.current} · GitHub 暂无更新`, 'ok');
+      }
+    } catch (e) {
+      S.updateStatus = 'error';
+      const msg = String(e.message || '').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+      if (!silent) toast('检查更新失败', msg, 'err');
+    } finally {
+      S.updateChecking = false;
+      if (S.view === 'settings') render();
+    }
+  }
+
+  function openUpdateModal(info) {
+    S.modal = { type: 'update' };
+    S.update.info = info;
+    renderUpdateModal();
+  }
+
+  function renderUpdateModal() {
+    const u = S.update;
+    const info = u.info || {};
+    const pct = Math.max(0, Math.min(100, num(u.percent, 0)));
+    const size = fmtSize(info.assetSize || u.total);
+    const published = info.publishedAt ? new Date(info.publishedAt).toLocaleString('zh-CN', { hour12: false }) : '';
+    const notes = (info.notes || '').trim();
+    const downloading = u.phase === 'downloading';
+    const ready = u.phase === 'ready';
+    const failed = u.phase === 'error';
+    const actions = downloading
+      ? `<div class="update-wait">${icon('download')} 正在从 GitHub 下载安装包，请保持网络连接…</div>`
+      : ready
+        ? `<div class="update-actions"><button class="btn primary" data-update-install>${icon('arrowUp')} 立即安装并重启</button><button class="btn ghost" data-close>稍后安装</button></div>`
+        : `<div class="update-actions"><button class="btn primary" data-update-download>${icon('download')} ${failed ? '重新下载' : '下载更新'}</button><button class="btn ghost" data-close>稍后</button><button class="linkish update-skip" data-update-skip>跳过此版本</button></div>`;
+    modalShell(`
+      <div class="dossier-head update-head">
+        <div class="dh-top">
+          <div class="update-glyph">${icon('refresh')}</div>
+          <div class="dh-title">
+            <div class="eyebrow">SYSTEM UPDATE / GITHUB RELEASE</div>
+            <h2>发现新版本 v${esc(info.latest || '—')}</h2>
+            <div class="sub">当前 v${esc(info.current || S.appVersion || '—')}${published ? ` · 发布于 ${esc(published)}` : ''}</div>
+          </div>
+        </div>
+        <button class="modal-close" data-close>${icon('close')}</button>
+      </div>
+      <div class="dossier-body update-body">
+        <div class="update-versions">
+          <div class="update-ver"><span>CURRENT</span><b>v${esc(info.current || S.appVersion || '—')}</b></div>
+          <div class="update-arrow">${icon('arrowRight')}</div>
+          <div class="update-ver new"><span>LATEST</span><b>v${esc(info.latest || '—')}</b></div>
+        </div>
+        <div class="update-meta"><span class="pill lime">WINDOWS INSTALLER</span><span class="pill">${esc(size)}</span><span class="pill">GITHUB RELEASES</span><button class="linkish" data-update-release>${icon('external')} 查看 Release</button></div>
+        ${notes ? `<div class="update-notes"><div class="label">RELEASE NOTES</div><pre>${esc(notes)}</pre></div>` : ''}
+        ${downloading || ready ? `<div class="update-progress"><div class="update-progress-head"><span>${ready ? '安装包已就绪' : '正在下载更新'}</span><b>${pct}%</b></div><div class="update-bar"><i style="width:${pct}%"></i></div><div class="update-progress-meta">${fmtSize(u.received)} / ${fmtSize(u.total || info.assetSize)}${u.name ? ` · ${esc(u.name)}` : ''}</div></div>` : ''}
+        ${failed ? `<div class="update-error">${icon('alert')} ${esc(u.error || '下载失败，请重试')}</div>` : ''}
+        ${actions}
+        <div class="update-foot">更新包来自官方 GitHub Release，下载后会校验文件大小与 SHA256；不会静默安装，也不会覆盖正在运行的程序。</div>
+      </div>`, 'update-modal');
+    bindUpdateModal();
+  }
+
+  function paintUpdateProgress() {
+    const root = $('#overlayRoot');
+    if (!root || S.modal?.type !== 'update') return;
+    const bar = root.querySelector('.update-bar i');
+    const pctEl = root.querySelector('.update-progress-head b');
+    const meta = root.querySelector('.update-progress-meta');
+    const pct = Math.max(0, Math.min(100, num(S.update.percent, 0)));
+    if (bar) bar.style.width = `${pct}%`;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (meta) meta.textContent = `${fmtSize(S.update.received)} / ${fmtSize(S.update.total || S.update.info?.assetSize)}`;
+  }
+
+  function bindUpdateModal() {
+    const root = $('#overlayRoot');
+    if (!root) return;
+    root.querySelector('[data-update-download]')?.addEventListener('click', downloadUpdateAction);
+    root.querySelector('[data-update-install]')?.addEventListener('click', installUpdateAction);
+    root.querySelector('[data-update-skip]')?.addEventListener('click', skipUpdateVersion);
+    root.querySelector('[data-update-release]')?.addEventListener('click', () => window.nexus.openUpdateRelease());
+  }
+
+  async function downloadUpdateAction() {
+    if (S.update.phase === 'downloading') return;
+    S.update.phase = 'downloading';
+    S.update.error = '';
+    S.update.percent = 0;
+    renderUpdateModal();
+    try {
+      const file = await window.nexus.downloadUpdate();
+      S.update.phase = 'ready';
+      S.update.file = file?.path || '';
+      S.update.name = file?.name || S.update.name;
+      S.update.percent = 100;
+      renderUpdateModal();
+      toast('更新包下载完成', '文件已通过大小/SHA256 校验，可立即安装', 'ok');
+    } catch (e) {
+      const msg = String(e.message || '').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+      S.update.phase = 'error';
+      S.update.error = msg;
+      renderUpdateModal();
+    }
+  }
+
+  async function installUpdateAction() {
+    if (!S.update.file) return;
+    S.update.phase = 'installing';
+    const btn = $('#overlayRoot [data-update-install]');
+    if (btn) { btn.disabled = true; btn.textContent = '正在启动安装程序…'; }
+    try {
+      await window.nexus.installUpdate(S.update.file);
+    } catch (e) {
+      const msg = String(e.message || '').replace(/^Error invoking remote method '[^']+': Error:\s*/, '');
+      S.update.phase = 'error';
+      S.update.error = msg;
+      renderUpdateModal();
+    }
+  }
+
+  async function skipUpdateVersion() {
+    const latest = S.update.info?.latest;
+    if (!latest) return;
+    try {
+      S.settings = await window.nexus.setSettings({ skippedUpdateVersion: latest });
+    } catch {}
+    S.modal = null;
+    $('#overlayRoot').innerHTML = '';
+    toast('已跳过此版本', `v${latest} 不再自动提示；可在终端设置手动检查`, 'ok');
+    if (S.view === 'settings') render();
+  }
+
   /* --------------------------------------------------------------- modal */
   function modalShell(inner, cls = '') {
     const root = $('#overlayRoot');
@@ -1656,8 +1833,14 @@
     root.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closeModal));
   }
   function closeModal() {
+    if (S.modal?.type === 'update' && S.update.phase === 'downloading') {
+      toast('更新正在下载', '下载完成后会显示安装按钮，请稍候', '');
+      return;
+    }
     const back = S.modal?.fromTeam || '';
+    const wasUpdate = S.modal?.type === 'update';
     S.modal = null;
+    if (wasUpdate) S.update.phase = 'idle';
     $('#overlayRoot').innerHTML = '';
     if (back) openTeam(back);
   }
